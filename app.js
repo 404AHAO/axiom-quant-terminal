@@ -15,8 +15,7 @@
     settings: "axiom.settings.v2",
     reviewTrades: "axiom.reviewTrades.v1",
     liveTest: "axiom.liveStrategyTest.v1",
-    learning: "axiom.adaptiveLearning.v1",
-    candleCache: "axiom.offline.candles.v1."
+    learning: "axiom.adaptiveLearning.v1"
   };
   const INTERVALS = {
     "5m": 5 * 60 * 1000,
@@ -42,26 +41,6 @@
     "K线实体",
     "短周期动量"
   ];
-  const DEMO_PRICES = {
-    BTCUSDT: 96482,
-    ETHUSDT: 3238,
-    SOLUSDT: 171.6,
-    BNBUSDT: 686.4,
-    XRPUSDT: 2.18,
-    DOGEUSDT: 0.224,
-    ADAUSDT: 0.81,
-    AVAXUSDT: 34.2,
-    LINKUSDT: 22.4,
-    SUIUSDT: 3.42,
-    LTCUSDT: 101.8,
-    BCHUSDT: 482.1,
-    DOTUSDT: 6.32,
-    TONUSDT: 4.88,
-    APTUSDT: 10.6,
-    ARBUSDT: 0.68
-  };
-
-  const isDemo = new URLSearchParams(window.location.search).has("demo");
   const hasLocalApi = ["localhost", "127.0.0.1", "::1"].includes(
     window.location.hostname
   );
@@ -117,13 +96,7 @@
     loadToken: 0,
     autoRefreshTimer: null,
     lastSyncAt: null,
-    lastSyncLabel: "等待首次同步",
-    offline: {
-      active: isDemo || navigator.onLine === false,
-      reason: isDemo ? "演示模式" : navigator.onLine === false ? "浏览器离线" : "",
-      lastFallbackAt: null,
-      retryAfter: 0
-    }
+    lastSyncLabel: "等待首次同步"
   };
 
   state.liveTest =
@@ -262,265 +235,6 @@
     } catch {
       return defaults;
     }
-  }
-
-  function setOfflineStatus(active, reason = "") {
-    state.offline.active = Boolean(active);
-    state.offline.reason = active ? reason : "";
-    if (active) {
-      state.offline.lastFallbackAt = Date.now();
-      state.offline.retryAfter = Date.now() + 15000;
-    } else {
-      state.offline.retryAfter = 0;
-    }
-    updateMobileSyncStatus();
-  }
-
-  function shouldUseLocalMarketData() {
-    return (
-      isDemo ||
-      navigator.onLine === false ||
-      (state.offline.active && Date.now() < state.offline.retryAfter)
-    );
-  }
-
-  function candleCacheKey(symbol, interval) {
-    return `${STORAGE_KEYS.candleCache}${symbol}:${interval}`;
-  }
-
-  function pruneCandleCache(keep = 36) {
-    try {
-      const entries = [];
-      for (let index = 0; index < localStorage.length; index += 1) {
-        const key = localStorage.key(index);
-        if (!key?.startsWith(STORAGE_KEYS.candleCache)) continue;
-        let savedAt = 0;
-        try {
-          savedAt = Number(JSON.parse(localStorage.getItem(key))?.savedAt || 0);
-        } catch {
-          // 损坏的缓存直接参与淘汰。
-        }
-        entries.push({ key, savedAt });
-      }
-      entries
-        .sort((a, b) => b.savedAt - a.savedAt)
-        .slice(keep)
-        .forEach((entry) => localStorage.removeItem(entry.key));
-    } catch {
-      // 浏览器禁用本地存储时保留内存数据继续运行。
-    }
-  }
-
-  function saveCandleCache(symbol, interval, rows, provider = "") {
-    if (!Array.isArray(rows) || rows.length < 60) return;
-    const entry = {
-      symbol,
-      interval,
-      provider,
-      savedAt: Date.now(),
-      data: rows.slice(-240)
-    };
-    try {
-      localStorage.setItem(
-        candleCacheKey(symbol, interval),
-        JSON.stringify(entry)
-      );
-      pruneCandleCache();
-    } catch {
-      pruneCandleCache(12);
-      try {
-        localStorage.setItem(
-          candleCacheKey(symbol, interval),
-          JSON.stringify(entry)
-        );
-      } catch {
-        // 存储空间不足时保留当前内存数据，不影响本次预测训练。
-      }
-    }
-  }
-
-  function readCandleCache(symbol, interval) {
-    try {
-      const entry = JSON.parse(
-        localStorage.getItem(candleCacheKey(symbol, interval)) || "null"
-      );
-      if (!entry || !Array.isArray(entry.data)) return null;
-      const data = entry.data
-        .filter(
-          (row) =>
-            row &&
-            Number.isFinite(Number(row.time)) &&
-            Number.isFinite(Number(row.open)) &&
-            Number.isFinite(Number(row.high)) &&
-            Number.isFinite(Number(row.low)) &&
-            Number.isFinite(Number(row.close))
-        )
-        .map((row) => ({
-          time: Number(row.time),
-          open: Number(row.open),
-          high: Number(row.high),
-          low: Number(row.low),
-          close: Number(row.close),
-          volume: Number(row.volume) || 0,
-          quoteVolume:
-            Number(row.quoteVolume) || Number(row.volume || 0) * Number(row.close)
-        }));
-      return data.length >= 60 ? { ...entry, data } : null;
-    } catch {
-      return null;
-    }
-  }
-
-  function offlineNoise(symbol, interval, time, salt = 0) {
-    let seed =
-      [...`${symbol}:${interval}`].reduce(
-        (sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0,
-        2166136261
-      ) ^
-      Math.floor(time / (INTERVALS[interval] || INTERVALS["15m"])) ^
-      salt;
-    seed = Math.imul(seed ^ (seed >>> 16), 2246822507) >>> 0;
-    seed = Math.imul(seed ^ (seed >>> 13), 3266489909) >>> 0;
-    return ((seed ^ (seed >>> 16)) >>> 0) / 4294967296;
-  }
-
-  function buildOfflineContinuation(
-    symbol,
-    interval,
-    previousCandle,
-    startTime,
-    count
-  ) {
-    const intervalMs = INTERVALS[interval] || INTERVALS["15m"];
-    const volatility =
-      symbol === "BTCUSDT"
-        ? 0.0018
-        : symbol === "ETHUSDT"
-          ? 0.0025
-          : symbol.includes("DOGE")
-            ? 0.0055
-            : 0.0038;
-    let price = Number(previousCandle.close);
-    const rows = [];
-    for (let index = 0; index < count; index += 1) {
-      const time = startTime + index * intervalMs;
-      const scale = Math.max(1, Math.floor(time / intervalMs));
-      const wave =
-        Math.sin(scale * 0.071 + (symbol.length || 3)) * volatility * 0.65 +
-        Math.sin(scale * 0.017 + 1.9) * volatility * 0.45;
-      const shock = (offlineNoise(symbol, interval, time, index) - 0.5) * volatility;
-      const open = price;
-      const close = Math.max(
-        0.00000001,
-        open * (1 + wave + shock + Math.sin(scale * 0.003) * volatility * 0.2)
-      );
-      const wick =
-        volatility *
-        (0.25 + offlineNoise(symbol, interval, time, index + 17));
-      const high =
-        Math.max(open, close) *
-        (1 + wick * (0.35 + offlineNoise(symbol, interval, time, index + 31)));
-      const low =
-        Math.min(open, close) *
-        (1 - wick * (0.35 + offlineNoise(symbol, interval, time, index + 47)));
-      const volume =
-        (2600 + offlineNoise(symbol, interval, time, index + 61) * 11500) *
-        (1 + Math.abs(close / open - 1) * 260);
-      rows.push({
-        time,
-        open,
-        high,
-        low,
-        close,
-        volume,
-        quoteVolume: volume * close
-      });
-      price = close;
-    }
-    return rows;
-  }
-
-  function getOfflineCandleResult(
-    symbol,
-    interval,
-    limit = 180,
-    reason = "行情线路不可用"
-  ) {
-    const intervalMs = INTERVALS[interval] || INTERVALS["15m"];
-    const currentBar = Math.floor(Date.now() / intervalMs) * intervalMs;
-    const cached = readCandleCache(symbol, interval);
-    let data;
-    let provider;
-    let source;
-    if (cached) {
-      data = [...cached.data];
-      const lastTime = data.at(-1)?.time || currentBar - intervalMs;
-      const missingBars = clamp(
-        Math.round((currentBar - lastTime) / intervalMs),
-        0,
-        360
-      );
-      if (missingBars > 0) {
-        data.push(
-          ...buildOfflineContinuation(
-            symbol,
-            interval,
-            data.at(-1),
-            lastTime + intervalMs,
-            missingBars
-          )
-        );
-      }
-      data = data.slice(-Math.max(limit, 180));
-      provider = `本地离线缓存 · ${formatReviewDate(cached.savedAt)}`;
-      source = "offline-cache";
-    } else {
-      data = makeDemoCandles(symbol, interval, Math.max(limit, 180));
-      provider = "离线训练行情 · 本地生成";
-      source = "offline-synthetic";
-    }
-    setOfflineStatus(true, reason);
-    saveCandleCache(symbol, interval, data, provider);
-    return {
-      ok: true,
-      symbol,
-      interval,
-      provider,
-      transport: "offline",
-      source,
-      data
-    };
-  }
-
-  function getOfflineTickers() {
-    return state.watchlist.map((symbol) => {
-      const result = getOfflineCandleResult(
-        symbol,
-        "1h",
-        48,
-        state.offline.reason || "行情线路不可用"
-      );
-      const candles = result.data;
-      const last = candles.at(-1);
-      const first = candles[0];
-      return {
-        symbol,
-        price: last.close,
-        change24h: first.close
-          ? ((last.close - first.close) / first.close) * 100
-          : 0,
-        high24h: Math.max(...candles.map((item) => item.high)),
-        low24h: Math.min(...candles.map((item) => item.low)),
-        volume24h: candles.reduce((sum, item) => sum + item.volume, 0),
-        quoteVolume24h: candles.reduce(
-          (sum, item) => sum + item.quoteVolume,
-          0
-        ),
-        provider: result.provider,
-        transport: "offline",
-        updatedAt: Date.now()
-      };
-    });
   }
 
   function readStoredSettings() {
@@ -665,19 +379,19 @@
 
   function updateMobileSyncStatus() {
     if (!el.mobileSyncLabel || !el.mobileSyncDot) return;
-    const offline = state.offline.active || navigator.onLine === false;
-    el.mobileSyncDot.className = offline
+    const disconnected = navigator.onLine === false;
+    el.mobileSyncDot.className = disconnected
       ? "offline"
       : state.lastSyncAt
         ? "live"
         : "waiting";
-    el.mobileSyncLabel.textContent = offline
-      ? "离线同步"
+    el.mobileSyncLabel.textContent = disconnected
+      ? "等待联网"
       : state.lastSyncAt
         ? "实时同步中"
         : "正在同步";
     el.mobileSyncTime.textContent = syncAgeText();
-    el.mobileSyncBar?.classList.toggle("offline", offline);
+    el.mobileSyncBar?.classList.toggle("offline", disconnected);
   }
 
   function markDataSynced(label = "行情与策略") {
@@ -1209,7 +923,7 @@
               <button class="watch-main" type="button" data-select-symbol="${symbol}" aria-label="查看 ${symbol}">
                 <span class="watch-name">
                   <strong><i>${escapeHtml(baseAsset(symbol).slice(0, 2))}</i>${escapeHtml(baseAsset(symbol))}</strong>
-                  <small>${isDemo ? "演示行情" : state.offline.active ? "离线缓存" : "会话轨迹"}</small>
+                  <small>${navigator.onLine === false ? "等待联网" : "实时行情"}</small>
                 </span>
                 <span class="watch-price">
                   <strong>${ticker ? formatPrice(ticker.price) : "--"}</strong>
@@ -1247,11 +961,9 @@
     el.assetAvatar.textContent = asset.slice(0, 1);
     el.marketSubtitle.textContent = ticker
       ? `${ticker.provider} · USDT 本位永续`
-      : isDemo
-        ? "离线演示行情 · USDT 本位永续"
-        : state.offline.active
-          ? "离线训练数据 · USDT 本位永续"
-          : "Binance USDT 本位永续合约";
+      : navigator.onLine === false
+        ? "等待网络连接"
+        : "正在获取实时行情";
 
     if (ticker) {
       el.marketPrice.textContent = formatPrice(ticker.price);
@@ -1275,33 +987,19 @@
 
   async function refreshTickers({ manual = false } = {}) {
     if (refreshInFlight) return;
-    if (manual) state.offline.retryAfter = 0;
     refreshInFlight = true;
     if (manual) el.refreshButton.classList.add("is-refreshing");
     if (manual || !state.lastSyncAt) setSourceStatus("同步行情中", "loading");
 
     try {
-      let tickers;
-      let offlineFallback = shouldUseLocalMarketData();
-      let networkError = null;
-      if (offlineFallback) {
-        setOfflineStatus(true, isDemo ? "演示模式" : "浏览器离线");
-        tickers = getOfflineTickers();
-      } else {
-        try {
-          const params = new URLSearchParams({
-            symbols: state.watchlist.join(",")
-          });
-          const result = await apiFetch(`/api/tickers?${params}`);
-          tickers = result.tickers;
-          setOfflineStatus(false);
-        } catch (error) {
-          networkError = error;
-          offlineFallback = true;
-          setOfflineStatus(true, error.message);
-          tickers = getOfflineTickers();
-        }
+      if (navigator.onLine === false) {
+        throw new Error("网络未连接，无法获取实时行情");
       }
+      const params = new URLSearchParams({
+        symbols: state.watchlist.join(",")
+      });
+      const result = await apiFetch(`/api/tickers?${params}`);
+      const tickers = result.tickers;
 
       tickers.forEach((ticker) => {
         state.tickers.set(ticker.symbol, ticker);
@@ -1309,30 +1007,21 @@
       });
       state.lastSyncAt = Date.now();
       markDataSynced("行情快照");
-      if (offlineFallback) {
-        setSourceStatus("离线数据 · 预测训练可用", "stale");
-      } else {
-        const provider = tickers[0]?.provider || "公开行情";
-        setSourceStatus(`${provider} · 已同步`, "ok");
-      }
+      const provider = tickers[0]?.provider || "公开行情";
+      setSourceStatus(`${provider} · 已同步`, "ok");
       renderMarketHeader();
       updateStrategyLabels();
       drawChart();
-      if (manual) {
-        showToast(
-          offlineFallback
-            ? "实时线路不可用，已刷新本地离线数据"
-            : "行情与策略已刷新",
-          offlineFallback ? "error" : "info"
-        );
-      }
-      if (networkError) {
-        setSourceStatus("离线数据 · 自动重试实时行情", "stale");
-      }
+      if (manual) showToast("实时行情与策略已刷新");
     } catch (error) {
-      setOfflineStatus(true, error.message);
-      setSourceStatus("离线数据 · 本地训练继续", "stale");
-      if (manual) showToast("离线数据加载失败，请检查浏览器本地存储权限", "error");
+      if (state.tickers.size) {
+        setSourceStatus("实时行情中断 · 自动重试", "stale");
+      } else {
+        setSourceStatus("实时行情连接失败", "error");
+      }
+      if (manual || !state.tickers.size) {
+        showToast(error.message, "error");
+      }
     } finally {
       refreshInFlight = false;
       el.refreshButton.classList.remove("is-refreshing");
@@ -1344,35 +1033,12 @@
     if (!silent) setChartLoading(true);
 
     try {
-      let result;
-      if (shouldUseLocalMarketData()) {
-        result = getOfflineCandleResult(
-          state.selected,
-          state.interval,
-          180,
-          isDemo ? "演示模式" : "浏览器离线"
-        );
-      } else {
-        try {
-          result = await apiFetch(
-            `/api/candles?symbol=${encodeURIComponent(state.selected)}&interval=${state.interval}&limit=180`
-          );
-          setOfflineStatus(false);
-          saveCandleCache(
-            state.selected,
-            state.interval,
-            result.data,
-            result.provider || "实时行情"
-          );
-        } catch (error) {
-          result = getOfflineCandleResult(
-            state.selected,
-            state.interval,
-            180,
-            error.message
-          );
-        }
+      if (navigator.onLine === false) {
+        throw new Error("网络未连接，无法获取实时K线");
       }
+      const result = await apiFetch(
+        `/api/candles?symbol=${encodeURIComponent(state.selected)}&interval=${state.interval}&limit=180`
+      );
 
       if (token !== state.loadToken) return;
       const previousLength = state.candles.length;
@@ -1394,19 +1060,10 @@
         : clamp(previousStart, 0, totalCandles - state.chartCount);
       updateChartZoomUI();
 
-      const offlineResult =
-        result.transport === "offline" ||
-        result.source === "offline-cache" ||
-        result.source === "offline-synthetic";
-      const provider = result.provider || (isDemo ? "演示行情" : "公开行情");
+      const provider = result.provider || "公开行情";
       const lastCandle = state.candles.at(-1);
       el.chartMeta.textContent = `${provider} · ${state.candles.length} 根K线 · ${state.interval}`;
-      el.chartLag.textContent = offlineResult
-        ? "离线数据 · 预测训练可用"
-        : "行情 10s · K线 15s";
-      if (offlineResult) {
-        setSourceStatus("离线数据 · 预测训练可用", "stale");
-      }
+      el.chartLag.textContent = "行情 5s · K线 10s";
 
       if (!state.tickers.has(state.selected) && lastCandle) {
         state.tickers.set(state.selected, {
@@ -1456,84 +1113,6 @@
     } finally {
       if (token === state.loadToken && !silent) setChartLoading(false);
     }
-  }
-
-  function makeDemoCandles(symbol, interval, limit) {
-    const base = DEMO_PRICES[symbol] || 12.8;
-    const intervalMs = INTERVALS[interval] || INTERVALS["15m"];
-    const seedStart =
-      [...symbol].reduce((sum, char) => sum + char.charCodeAt(0), 0) +
-      intervalMs / 1000;
-    let seed = seedStart >>> 0;
-    const random = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    const now = Math.floor(Date.now() / intervalMs) * intervalMs;
-    const volatility =
-      symbol === "BTCUSDT"
-        ? 0.0018
-        : symbol === "ETHUSDT"
-          ? 0.0025
-          : symbol.includes("DOGE")
-            ? 0.0055
-            : 0.0038;
-    let price = base * 0.975;
-    const rows = [];
-
-    for (let index = 0; index < limit; index += 1) {
-      const progress = index / Math.max(1, limit - 1);
-      const wave =
-        Math.sin(index * 0.19 + seedStart * 0.01) * volatility * 0.45 +
-        Math.sin(index * 0.047 + 1.7) * volatility * 0.8;
-      const drift = 0.00007 + progress * 0.00005;
-      const shock = (random() - 0.5) * volatility;
-      const open = price;
-      const close = Math.max(
-        base * 0.01,
-        open * (1 + drift + wave + shock)
-      );
-      const wick = volatility * (0.3 + random() * 0.9);
-      const high =
-        Math.max(open, close) * (1 + wick * (0.35 + random()));
-      const low = Math.min(open, close) * (1 - wick * (0.35 + random()));
-      const volume =
-        (2600 + random() * 11500) *
-        (1 + Math.abs(close / open - 1) * 260);
-      rows.push({
-        time: now - (limit - 1 - index) * intervalMs,
-        open,
-        high,
-        low,
-        close,
-        volume,
-        quoteVolume: volume * close
-      });
-      price = close;
-    }
-    return rows;
-  }
-
-  async function getDemoTickers() {
-    return state.watchlist.map((symbol) => {
-      const candles = makeDemoCandles(symbol, "1h", 25);
-      const last = candles.at(-1);
-      const first = candles[0];
-      return {
-        symbol,
-        price: last.close,
-        change24h: ((last.close - first.close) / first.close) * 100,
-        high24h: Math.max(...candles.map((item) => item.high)),
-        low24h: Math.min(...candles.map((item) => item.low)),
-        volume24h: candles.reduce((sum, item) => sum + item.volume, 0),
-        quoteVolume24h: candles.reduce(
-          (sum, item) => sum + item.quoteVolume,
-          0
-        ),
-        provider: "演示行情",
-        updatedAt: Date.now()
-      };
-    });
   }
 
   function emaSeries(values, period) {
@@ -2780,35 +2359,19 @@
       return;
     }
     try {
-      if (isDemo) {
-        state.instruments = Object.entries(DEMO_PRICES).map(
-          ([symbol, price], index) => ({
-            symbol,
-            base: baseAsset(symbol),
-            quote: "USDT",
-            price,
-            change24h: Math.sin(index + 1.2) * 4.2,
-            quoteVolume24h: 6200000000 / (index + 1)
-          })
-        );
-      } else {
-        const result = await apiFetch("/api/instruments");
-        state.instruments = result.instruments;
-      }
+      const result = await apiFetch("/api/instruments");
+      state.instruments = result.instruments;
       renderInstrumentList();
-    } catch {
-      state.instruments = Object.entries(DEMO_PRICES).map(
-        ([symbol, price], index) => ({
-          symbol,
-          base: baseAsset(symbol),
-          quote: "USDT",
-          price,
-          change24h: Math.sin(index + 1.2) * 4.2,
-          quoteVolume24h: 0
-        })
-      );
-      renderInstrumentList();
-      showToast("完整合约目录暂不可用，已显示常用合约", "error");
+    } catch (error) {
+      el.instrumentCount.textContent = "实时目录不可用";
+      el.instrumentList.innerHTML = `
+        <div class="empty-instruments">
+          实时合约目录加载失败。<br />
+          ${escapeHtml(error.message)}<br />
+          请检查网络后重新打开添加合约窗口。
+        </div>
+      `;
+      showToast("实时合约目录加载失败", "error");
     }
   }
 
@@ -2988,40 +2551,13 @@
     if (!force && cached && cached.expiresAt > Date.now()) {
       return cached.data;
     }
-    let data;
-    if (
-      isDemo ||
-      navigator.onLine === false ||
-      (!force && shouldUseLocalMarketData())
-    ) {
-      data = getOfflineCandleResult(
-        symbol,
-        interval,
-        180,
-        isDemo ? "演示模式" : "浏览器离线"
-      ).data;
-    } else {
-      try {
-        const result = await apiFetch(
-          `/api/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=180`
-        );
-        data = result.data;
-        setOfflineStatus(false);
-        saveCandleCache(
-          symbol,
-          interval,
-          data,
-          result.provider || "实时行情"
-        );
-      } catch (error) {
-        data = getOfflineCandleResult(
-          symbol,
-          interval,
-          180,
-          error.message
-        ).data;
-      }
+    if (navigator.onLine === false) {
+      throw new Error("网络未连接，无法获取实时K线");
     }
+    const result = await apiFetch(
+      `/api/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=180`
+    );
+    const data = result.data;
     state.scan.cache.set(key, {
       data,
       expiresAt: Date.now() + 30000
@@ -4959,7 +4495,6 @@
       validationCount: validation.length,
       trainedAt: Date.now(),
       trainedBarCount: candles.length,
-      dataSource: state.offline.active ? "offline" : "online",
       lastPredictionTime: null,
       latestTime,
       latestFeatures,
@@ -5096,15 +4631,11 @@
     el.learningStatusTitle.textContent = errorMessage
       ? "学习模型不可用"
       : state.learning.enabled
-        ? state.offline.active
-          ? "自适应模型离线训练中"
-          : "自适应模型实时监测中"
+        ? "自适应模型实时监测中"
         : "学习模型已暂停";
     el.learningStatusText.textContent =
       errorMessage ||
-      (state.offline.active
-        ? `使用 ${state.selected} · ${state.interval} 本地缓存或离线生成数据持续预测与滚动训练`
-        : `使用 ${state.selected} · ${state.interval} 已收盘K线持续预测与滚动训练`);
+      `使用 ${state.selected} · ${state.interval} 实时已收盘K线持续预测与滚动训练`;
     if (!model || errorMessage) {
       el.learningEmpty.classList.remove("hidden");
       el.learningEmpty.querySelector("strong").textContent = "模型尚未就绪";
@@ -5145,8 +4676,7 @@
       `${model.trainCount + model.validationCount}`;
     el.learningTrainTime.textContent = formatReviewDate(model.trainedAt);
     el.learningModelMeta.textContent =
-      `${model.symbol} · ${model.interval} · ${model.validationCount} 验证样本` +
-      (model.dataSource === "offline" ? " · 离线训练" : "");
+      `${model.symbol} · ${model.interval} · ${model.validationCount} 验证样本`;
 
     const stable =
       model.validation.accuracy >= 55 && model.validation.logLoss <= 0.7;
@@ -6850,11 +6380,8 @@
       }
     });
     window.addEventListener("offline", () => {
-      setOfflineStatus(true, "浏览器离线");
-      setSourceStatus("离线数据 · 预测训练可用", "stale");
-      refreshTickers();
-      loadCandles({ silent: true });
-      refreshLiveSessions({ force: false });
+      setSourceStatus("网络中断 · 实时数据暂停", "error");
+      updateMobileSyncStatus();
     });
     window.addEventListener("online", () => {
       setSourceStatus("正在恢复实时行情", "loading");
@@ -6882,24 +6409,39 @@
     });
   }
 
+  async function removeLegacyOfflineSupport() {
+    if ("serviceWorker" in navigator) {
+      const registrations =
+        await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        registrations.map((registration) => registration.unregister())
+      );
+    }
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith("axiom-shell-"))
+          .map((key) => caches.delete(key))
+      );
+    }
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("axiom.offline.candles.v1.")) {
+        localStorage.removeItem(key);
+      }
+    }
+  }
+
   async function initialize() {
     if (!state.watchlist.includes(state.selected)) {
       state.selected = state.watchlist[0];
     }
-    if (isDemo) {
-      setSourceStatus("演示行情 · 离线", "ok");
-    } else if (navigator.onLine === false) {
-      setSourceStatus("离线数据 · 预测训练可用", "stale");
+    if (navigator.onLine === false) {
+      setSourceStatus("网络未连接 · 等待实时行情", "error");
     } else {
       setSourceStatus("正在连接行情", "loading");
     }
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/service-worker.js")
-        .catch(() => {
-          // 本地开发环境不支持 Service Worker 时仍可使用页面内离线数据。
-        });
-    }
+    await removeLegacyOfflineSupport().catch(() => {});
 
     bindEvents();
     syncSettingsUI();
