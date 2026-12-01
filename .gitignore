@@ -3,7 +3,6 @@ node_modules/
 .playwright-cli/
 .DS_Store
 *.log
-auth-config.js
 .env
 .env.*
 supabase/.temp/

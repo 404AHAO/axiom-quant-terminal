@@ -34,7 +34,7 @@ http://127.0.0.1:4173
 
 1. 新建 Supabase 项目，并在 Authentication 中启用 Email 登录和邮箱确认。
 2. 在 Supabase SQL Editor 按文件名顺序执行 `supabase/migrations/` 中的 SQL 文件。
-3. 参考 `auth-config.example.js` 创建被 Git 忽略的本地 `auth-config.js`，填写项目 URL 和 publishable/anon key。
+3. 在 `auth-config.js` 中填写项目 URL 和 publishable/anon key。publishable key 可公开使用，secret key 绝不能写入前端。
 4. 将本地地址 `http://127.0.0.1:4173/**` 和 `http://localhost:4173/**` 加入 Auth Redirect URLs。
 5. 首个管理员注册后，在 SQL Editor 中执行：
 
