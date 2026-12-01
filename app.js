@@ -56,6 +56,9 @@
   };
 
   const isDemo = new URLSearchParams(window.location.search).has("demo");
+  const hasLocalApi = ["localhost", "127.0.0.1", "::1"].includes(
+    window.location.hostname
+  );
   const state = {
     watchlist: readStoredWatchlist(),
     selected: localStorage.getItem(STORAGE_KEYS.selected) || "BTCUSDT",
@@ -950,6 +953,25 @@
   }
 
   async function apiFetch(url, timeoutMs = 14000) {
+    if (!hasLocalApi) {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const result = await directApiFetch(url, controller.signal);
+        if (
+          result.provider?.includes("直连") ||
+          result.tickers?.some?.((item) => item.transport === "browser")
+        ) {
+          setSourceStatus(`${result.provider || "浏览器直连"} · 直连`, "ok");
+        }
+        return result;
+      } catch (error) {
+        throw new Error(`行情线路不可用：${error.message || "浏览器直连失败"}`);
+      } finally {
+        window.clearTimeout(timeout);
+        if (!controller.signal.aborted) controller.abort();
+      }
+    }
     const serverController = new AbortController();
     const directController = new AbortController();
     const serverTimeout = window.setTimeout(
