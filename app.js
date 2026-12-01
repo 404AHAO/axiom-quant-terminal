@@ -27,6 +27,12 @@
     "1w": 7 * 24 * 60 * 60 * 1000,
     "1M": 30 * 24 * 60 * 60 * 1000
   };
+  const SYNC_INTERVALS = {
+    tickers: 5000,
+    candles: 10000,
+    live: 15000,
+    scan: 20000
+  };
   const LEARNING_FEATURES = [
     "EMA 趋势",
     "长期趋势",
@@ -111,6 +117,7 @@
     loadToken: 0,
     autoRefreshTimer: null,
     lastSyncAt: null,
+    lastSyncLabel: "等待首次同步",
     offline: {
       active: isDemo || navigator.onLine === false,
       reason: isDemo ? "演示模式" : navigator.onLine === false ? "浏览器离线" : "",
@@ -133,6 +140,12 @@
 
   let chartObserver;
   let refreshInFlight = false;
+  let fullSyncInFlight = false;
+  const syncChannel =
+    "BroadcastChannel" in window
+      ? new BroadcastChannel("axiom-web-sync-v1")
+      : null;
+  const externalSyncSeen = new Map();
 
   function readStoredWatchlist() {
     try {
@@ -260,6 +273,7 @@
     } else {
       state.offline.retryAfter = 0;
     }
+    updateMobileSyncStatus();
   }
 
   function shouldUseLocalMarketData() {
@@ -561,6 +575,7 @@
     );
     localStorage.setItem(STORAGE_KEYS.selected, state.selected);
     localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+    broadcastSync("preferences");
   }
 
   function baseAsset(symbol) {
@@ -635,6 +650,112 @@
       toast.classList.add("out");
       window.setTimeout(() => toast.remove(), 200);
     }, 3200);
+  }
+
+  function syncAgeText() {
+    if (!state.lastSyncAt) return "等待首次同步";
+    const seconds = Math.max(
+      0,
+      Math.floor((Date.now() - state.lastSyncAt) / 1000)
+    );
+    if (seconds < 5) return `刚刚 · ${state.lastSyncLabel}`;
+    if (seconds < 60) return `${seconds} 秒前 · ${state.lastSyncLabel}`;
+    return `${Math.floor(seconds / 60)} 分钟前 · ${state.lastSyncLabel}`;
+  }
+
+  function updateMobileSyncStatus() {
+    if (!el.mobileSyncLabel || !el.mobileSyncDot) return;
+    const offline = state.offline.active || navigator.onLine === false;
+    el.mobileSyncDot.className = offline
+      ? "offline"
+      : state.lastSyncAt
+        ? "live"
+        : "waiting";
+    el.mobileSyncLabel.textContent = offline
+      ? "离线同步"
+      : state.lastSyncAt
+        ? "实时同步中"
+        : "正在同步";
+    el.mobileSyncTime.textContent = syncAgeText();
+    el.mobileSyncBar?.classList.toggle("offline", offline);
+  }
+
+  function markDataSynced(label = "行情与策略") {
+    state.lastSyncAt = Date.now();
+    state.lastSyncLabel = label;
+    updateMobileSyncStatus();
+  }
+
+  function broadcastSync(scope) {
+    syncChannel?.postMessage({ scope, at: Date.now() });
+  }
+
+  function applyExternalSync(scope) {
+    const now = Date.now();
+    if (now - Number(externalSyncSeen.get(scope) || 0) < 120) return;
+    externalSyncSeen.set(scope, now);
+
+    if (scope === "preferences") {
+      state.watchlist = readStoredWatchlist();
+      const storedSelected = localStorage.getItem(STORAGE_KEYS.selected);
+      state.selected =
+        storedSelected && state.watchlist.includes(storedSelected)
+          ? storedSelected
+          : state.watchlist[0];
+      state.settings = readStoredSettings();
+      syncSettingsUI();
+      renderWatchlist();
+      renderMarketHeader();
+      refreshTickers();
+      loadCandles({ silent: true });
+    } else if (scope === "live") {
+      const currentKey = liveSessionKey(state.liveTest);
+      state.liveTests = readStoredLiveTests();
+      state.liveTest =
+        state.liveTests[currentKey] ||
+        state.liveTests[`${state.selected}:${state.interval}`] ||
+        Object.values(state.liveTests).sort(
+          (a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0)
+        )[0] ||
+        null;
+      renderLiveTest();
+      renderLiveMonitor();
+    } else if (scope === "learning") {
+      state.learning = readStoredLearning();
+      state.learningModel =
+        state.learning.models[learningKey()] || null;
+      renderLearningModel();
+    } else if (scope === "review") {
+      state.reviewTrades = readStoredTrades();
+      renderReviewModule();
+    }
+    markDataSynced("网页数据已同步");
+  }
+
+  async function syncAllVisibleData({ manual = false } = {}) {
+    if (fullSyncInFlight) return;
+    fullSyncInFlight = true;
+    el.mobileSyncRefresh?.classList.add("is-refreshing");
+    try {
+      const tasks = [
+        refreshTickers(),
+        loadCandles({ silent: true })
+      ];
+      if (state.view === "terminal") tasks.push(runMarketScan());
+      if (
+        Object.values(state.liveTests).some(
+          (session) => session.status === "running"
+        )
+      ) {
+        tasks.push(refreshLiveSessions());
+      }
+      await Promise.allSettled(tasks);
+      markDataSynced("全部数据已同步");
+      if (manual) showToast("行情、K线、策略与验证数据已同步");
+    } finally {
+      fullSyncInFlight = false;
+      el.mobileSyncRefresh?.classList.remove("is-refreshing");
+    }
   }
 
   async function fetchJsonWithTimeout(url, timeoutMs, signal) {
@@ -1019,6 +1140,7 @@
       second: "2-digit",
       hour12: false
     }).format(new Date());
+    updateMobileSyncStatus();
   }
 
   function setSourceStatus(label, mode = "ok") {
@@ -1186,6 +1308,7 @@
         updateTickerHistory(ticker);
       });
       state.lastSyncAt = Date.now();
+      markDataSynced("行情快照");
       if (offlineFallback) {
         setSourceStatus("离线数据 · 预测训练可用", "stale");
       } else {
@@ -1320,6 +1443,7 @@
       if (state.learning.enabled) {
         updateLearningMonitor();
       }
+      markDataSynced("K线与策略");
     } catch (error) {
       if (token !== state.loadToken) return;
       if (state.candles.length && silent) {
@@ -2822,6 +2946,7 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.classList.toggle("active", button.dataset.view === state.view);
     });
+    el.riskNav?.classList.remove("active");
 
     if (state.view === "research") {
       renderResearchHeader();
@@ -2995,6 +3120,7 @@
       if (runToken === state.scan.runToken) {
         state.scan.updatedAt = Date.now();
         renderMarketScan();
+        markDataSynced("多币种扫描");
         if (manual) showToast("多币种交易引擎扫描已刷新");
       }
     } finally {
@@ -3866,6 +3992,7 @@
     } else {
       localStorage.removeItem(STORAGE_KEYS.liveTest);
     }
+    broadcastSync("live");
   }
 
   function liveSessionKey(session) {
@@ -4265,6 +4392,7 @@
       saveLiveTest();
       renderLiveTest();
       renderLiveMonitor();
+      markDataSynced("实时验证线路");
       if (manual) {
         showToast(
           failures.length
@@ -4670,6 +4798,7 @@
       STORAGE_KEYS.learning,
       JSON.stringify(state.learning)
     );
+    broadcastSync("learning");
   }
 
   function sigmoid(value) {
@@ -5912,6 +6041,7 @@
       STORAGE_KEYS.reviewTrades,
       JSON.stringify(state.reviewTrades.slice(0, 500))
     );
+    broadcastSync("review");
   }
 
   function calculateReviewTrade(trade) {
@@ -6317,6 +6447,19 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => setAppView(button.dataset.view));
     });
+    el.riskNav.addEventListener("click", () => {
+      setAppView("terminal");
+      document
+        .querySelectorAll(".primary-nav .nav-item")
+        .forEach((button) => button.classList.remove("active"));
+      el.riskNav.classList.add("active");
+      window.requestAnimationFrame(() => {
+        el.riskPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    el.mobileSyncRefresh.addEventListener("click", () =>
+      syncAllVisibleData({ manual: true })
+    );
     document.querySelectorAll("[data-research-panel]").forEach((button) => {
       button.addEventListener("click", () =>
         setResearchPanel(button.dataset.researchPanel)
@@ -6703,8 +6846,7 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
-        refreshTickers();
-        loadCandles({ silent: true });
+        syncAllVisibleData();
       }
     });
     window.addEventListener("offline", () => {
@@ -6716,9 +6858,27 @@
     });
     window.addEventListener("online", () => {
       setSourceStatus("正在恢复实时行情", "loading");
-      refreshTickers({ manual: true });
-      loadCandles({ silent: true });
-      refreshLiveSessions({ force: true });
+      syncAllVisibleData();
+    });
+    syncChannel?.addEventListener("message", (event) => {
+      const scope = event.data?.scope;
+      if (
+        ["preferences", "live", "learning", "review"].includes(scope)
+      ) {
+        applyExternalSync(scope);
+      }
+    });
+    window.addEventListener("storage", (event) => {
+      const scopeMap = {
+        [STORAGE_KEYS.watchlist]: "preferences",
+        [STORAGE_KEYS.selected]: "preferences",
+        [STORAGE_KEYS.settings]: "preferences",
+        "axiom.liveStrategyTests.v2": "live",
+        [STORAGE_KEYS.learning]: "learning",
+        [STORAGE_KEYS.reviewTrades]: "review"
+      };
+      const scope = scopeMap[event.key];
+      if (scope) applyExternalSync(scope);
     });
   }
 
@@ -6760,25 +6920,27 @@
     chartObserver.observe(el.chartStage);
 
     await Promise.all([refreshTickers(), loadCandles()]);
+    markDataSynced("应用已就绪");
 
     state.autoRefreshTimer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       refreshTickers();
-    }, 10000);
+    }, SYNC_INTERVALS.tickers);
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       loadCandles({ silent: true });
-    }, 15000);
+    }, SYNC_INTERVALS.candles);
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       if (state.view === "terminal") runMarketScan();
-    }, 30000);
+    }, SYNC_INTERVALS.scan);
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       refreshLiveSessions();
-    }, 20000);
+    }, SYNC_INTERVALS.live);
     runMarketScan();
     refreshLiveSessions();
+    updateMobileSyncStatus();
   }
 
   initialize();

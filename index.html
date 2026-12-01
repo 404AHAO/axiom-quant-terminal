@@ -54,6 +54,14 @@
           >
             交易复盘
           </button>
+          <button
+            class="nav-item mobile-risk-nav"
+            id="riskNav"
+            type="button"
+            aria-label="查看风险参数"
+          >
+            风控
+          </button>
         </nav>
 
         <div class="header-actions">
@@ -81,6 +89,25 @@
           </button>
         </div>
       </header>
+
+      <div class="mobile-sync-bar" id="mobileSyncBar" aria-live="polite">
+        <span class="mobile-sync-state">
+          <i id="mobileSyncDot" aria-hidden="true"></i>
+          <b id="mobileSyncLabel">实时同步中</b>
+        </span>
+        <span id="mobileSyncTime">等待首次同步</span>
+        <button
+          class="mobile-sync-refresh"
+          id="mobileSyncRefresh"
+          type="button"
+          aria-label="立即同步全部数据"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 7v5h-5M4 17v-5h5" />
+            <path d="M6.1 8.5A7 7 0 0 1 18.7 7L20 12M4 12l1.3 5A7 7 0 0 0 18 15.5" />
+          </svg>
+        </button>
+      </div>
 
       <div class="workspace" id="workspace">
         <aside class="watch-panel" aria-label="自选合约">
