@@ -1,4 +1,4 @@
-const CACHE_NAME = "axiom-shell-v4";
+const CACHE_NAME = "axiom-shell-v5";
 const APP_SHELL = [
   "/",
   "/index.html",
