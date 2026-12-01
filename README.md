@@ -2,6 +2,14 @@
 
 一个零前端依赖的本地加密永续合约研究页面。它包含实时行情、自选币种管理、K 线、技术指标、策略假设，以及全仓杠杆下的强平距离校验。
 
+## 在线访问与更新
+
+- 访问地址：`https://axiom.ahao.ah.cn/`
+- GitHub 仓库：`https://github.com/404AHAO/axiom-quant-terminal`
+- 静态站点由 GitHub Pages 从 `main` 分支根目录发布。
+- 后续修改提交后执行 `git push origin main`，GitHub Pages 会自动重新构建。
+- 自定义域名通过 `CNAME` 文件保持为 `axiom.ahao.ah.cn`。
+
 ## 启动
 
 需要 Node.js 18 或更高版本。
