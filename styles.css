@@ -4742,7 +4742,7 @@ input::-webkit-inner-spin-button {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .app-header {
     gap: 10px;
   }
@@ -5310,7 +5310,7 @@ input::-webkit-inner-spin-button {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .learning-control-strip {
     grid-template-columns: 1fr 1fr;
   }
@@ -5365,7 +5365,7 @@ input::-webkit-inner-spin-button {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .learning-control-strip {
     grid-template-columns: 1fr 1fr;
   }
@@ -5410,7 +5410,7 @@ input::-webkit-inner-spin-button {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   html {
     scroll-padding-top: 112px;
     scroll-padding-bottom: 92px;

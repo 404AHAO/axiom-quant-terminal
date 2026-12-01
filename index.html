@@ -2,7 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta
       name="description"
       content="Axiom 加密合约量化研究终端：实时行情、自选管理、技术面策略与全仓杠杆风险测算。"
@@ -10,12 +13,101 @@
     <meta name="theme-color" content="#111416" />
     <title>Axiom · 加密量化终端</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=20261202-3" />
+    <link rel="stylesheet" href="/auth.css?v=20261202-3" />
+    <link rel="stylesheet" href="/opening-command.css?v=20261202-1" />
+    <link rel="stylesheet" href="/market-depth.css?v=20261202-2" />
+    <link rel="stylesheet" href="/chart-tools.css?v=20261202-2" />
   </head>
   <body>
+    <section
+      class="auth-gate"
+      id="authGate"
+      aria-labelledby="authTitle"
+      aria-live="polite"
+    >
+      <div class="auth-orbit" aria-hidden="true">
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+      <div class="auth-frame">
+        <div class="auth-brand">
+          <svg class="auth-brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M5 25.5 15.4 6l5.1 10.2L25.4 7l5.6 18.5" />
+            <path d="M9.2 20h17.6" />
+            <circle cx="15.4" cy="6" r="2.2" />
+          </svg>
+          <span>
+            <strong>AXIOM</strong>
+            <small>量化策略台</small>
+          </span>
+        </div>
+
+        <div class="auth-intro">
+          <span class="auth-kicker">研究账户</span>
+          <h1 id="authTitle">登录 AXIOM</h1>
+          <p>账户数据会安全同步到你的其他设备。</p>
+        </div>
+
+        <form class="auth-form" id="authForm" novalidate>
+          <label class="auth-field">
+            <span>邮箱</span>
+            <input
+              id="authEmail"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              placeholder="name@example.com"
+              required
+            />
+          </label>
+
+          <label class="auth-field" id="authPasswordField">
+            <span>密码</span>
+            <input
+              id="authPassword"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              minlength="8"
+              required
+            />
+          </label>
+
+          <label class="auth-field hidden" id="authConfirmField">
+            <span>确认密码</span>
+            <input
+              id="authConfirmPassword"
+              name="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+            />
+          </label>
+
+          <p class="auth-status" id="authStatus" role="status"></p>
+
+          <button class="auth-submit" id="authSubmit" type="submit">
+            登录
+          </button>
+
+          <div class="auth-actions">
+            <button id="authModeToggle" type="button">创建账号</button>
+            <button id="authForgotPassword" type="button">忘记密码</button>
+          </div>
+        </form>
+
+        <p class="auth-local-note" id="authLocalNote" hidden>
+          当前未配置 Supabase，使用本地演示账户验证界面与流程。
+        </p>
+      </div>
+    </section>
+
     <div class="ambient-grid" aria-hidden="true"></div>
 
-    <div class="app-shell" id="app">
+    <div class="app-shell is-auth-pending" id="app" aria-hidden="true">
       <header class="app-header">
         <a class="brand" href="/" aria-label="Axiom 量化终端首页">
           <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
@@ -36,7 +128,11 @@
             type="button"
             data-view="terminal"
           >
-            行情终端
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 17 9 12l4 3 7-8" />
+              <path d="M16 7h4v4" />
+            </svg>
+            <span>行情终端</span>
           </button>
           <button
             class="nav-item"
@@ -44,7 +140,11 @@
             type="button"
             data-view="research"
           >
-            策略研究
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 19V9M12 19V5M19 19v-7" />
+              <path d="M3 19h18" />
+            </svg>
+            <span>策略研究</span>
           </button>
           <button
             class="nav-item"
@@ -52,7 +152,11 @@
             type="button"
             data-view="review"
           >
-            交易复盘
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 4h12v16l-3-2-3 2-3-2-3 2V4Z" />
+              <path d="M9 8h6M9 12h6" />
+            </svg>
+            <span>交易复盘</span>
           </button>
           <button
             class="nav-item mobile-risk-nav"
@@ -60,7 +164,11 @@
             type="button"
             aria-label="查看风险参数"
           >
-            风控
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3 20 6v6c0 5-3.4 7.7-8 9-4.6-1.3-8-4-8-9V6l8-3Z" />
+              <path d="M12 8v4M12 16h.01" />
+            </svg>
+            <span>风控</span>
           </button>
         </nav>
 
@@ -84,9 +192,27 @@
               <path d="M6.1 8.5A7 7 0 0 1 18.7 7L20 12M4 12l1.3 5A7 7 0 0 0 18 15.5" />
             </svg>
           </button>
-          <button class="avatar-button" type="button" aria-label="研究账户">
-            Q
+          <button
+            class="avatar-button"
+            id="accountButton"
+            type="button"
+            aria-label="研究账户"
+            aria-expanded="false"
+            aria-controls="accountPopover"
+          >
+            <span id="accountInitial">Q</span>
           </button>
+
+          <section class="account-popover" id="accountPopover" hidden>
+            <div class="account-popover-head">
+              <span>当前账户</span>
+              <strong id="accountEmail">未登录</strong>
+            </div>
+            <button id="openAdminButton" type="button" hidden>
+              后台管理
+            </button>
+            <button id="signOutButton" type="button">退出登录</button>
+          </section>
         </div>
       </header>
 
@@ -214,7 +340,8 @@
           </section>
 
           <section class="chart-panel" aria-labelledby="chartTitle">
-            <div class="chart-toolbar">
+            <div class="chart-main">
+              <div class="chart-toolbar">
               <div>
                 <h2 id="chartTitle">价格结构</h2>
                 <span id="chartMeta">等待行情数据</span>
@@ -246,7 +373,15 @@
                   aria-pressed="true"
                   title="显示或隐藏均线"
                 >
-                  MA
+                  EMA
+                </button>
+                <button
+                  class="indicator-toggle indicator-manager-button"
+                  id="indicatorManagerButton"
+                  type="button"
+                  title="管理图表指标"
+                >
+                  指标
                 </button>
                 <div class="timeframe-group" aria-label="K线周期">
                   <button type="button" data-interval="5m">5分</button>
@@ -305,7 +440,150 @@
               </div>
             </div>
 
-            <div class="chart-stage" id="chartStage">
+            <div class="chart-work-area">
+              <aside class="chart-tools" id="chartTools" aria-label="画图工具">
+                <button
+                  class="active"
+                  type="button"
+                  data-chart-tool="cursor"
+                  aria-label="选择工具"
+                  title="选择工具"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m5 3 12 8-6 1.6L8 19 5 3Z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="trendLine"
+                  aria-label="趋势线"
+                  title="趋势线"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 18 16-12" />
+                    <circle cx="4" cy="18" r="1.6" />
+                    <circle cx="20" cy="6" r="1.6" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="horizontalLine"
+                  aria-label="水平线"
+                  title="水平线"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 12h18" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="ray"
+                  aria-label="射线"
+                  title="射线"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 18 16-12M16 5h5v5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="rectangle"
+                  aria-label="矩形"
+                  title="矩形"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="4" y="5" width="16" height="14" rx="1" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="fibonacci"
+                  aria-label="斐波那契"
+                  title="斐波那契"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 5h16M4 9h16M4 14h16M4 19h16" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="text"
+                  aria-label="文字"
+                  title="文字"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 5h14M12 5v14M8 19h8" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-chart-tool="measure"
+                  aria-label="测量"
+                  title="测量"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 17 13-13 4 4L8 21H4v-4Z" />
+                    <path d="m12 9 3 3M9 12l3 3" />
+                  </svg>
+                </button>
+                <span class="chart-tool-divider"></span>
+                <button
+                  type="button"
+                  id="deleteChartDrawing"
+                  aria-label="删除所选图形"
+                  title="删除所选图形"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="undoChartDrawing"
+                  aria-label="撤销画图"
+                  title="撤销"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 7 4 12l5 5M5 12h8a6 6 0 0 1 6 6" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="redoChartDrawing"
+                  aria-label="重做画图"
+                  title="重做"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m15 7 5 5-5 5M19 12h-8a6 6 0 0 0-6 6" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="clearChartDrawings"
+                  aria-label="清空画图"
+                  title="清空全部画图"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 19h14M7 16l9-9 2 2-9 9H7v-2Z" />
+                  </svg>
+                </button>
+                <span class="chart-tool-divider"></span>
+                <div class="chart-color-options" aria-label="画图颜色">
+                  <button class="active" type="button" data-chart-color="#7fb0ff" aria-label="蓝色"></button>
+                  <button type="button" data-chart-color="#e8b464" aria-label="金色"></button>
+                  <button type="button" data-chart-color="#64d4ac" aria-label="绿色"></button>
+                  <button type="button" data-chart-color="#ff6969" aria-label="红色"></button>
+                </div>
+                <div class="chart-width-options" aria-label="线条宽度">
+                  <button class="active" type="button" data-chart-width="1.5">1</button>
+                  <button type="button" data-chart-width="2.5">2</button>
+                </div>
+              </aside>
+
+              <div class="chart-stage" id="chartStage">
               <div class="chart-ohlc-bar" id="chartOhlcBar" aria-live="polite">
                 <span class="ohlc-time">时间 <b id="ohlcTime">--</b></span>
                 <span>开盘 <b id="ohlcOpen">--</b></span>
@@ -337,6 +615,16 @@
                 <button id="retryChart" type="button">重新连接</button>
               </div>
               <div class="chart-hover-data hidden" id="chartHoverData"></div>
+              <div class="chart-text-editor hidden" id="chartTextEditor">
+                <input
+                  id="chartTextInput"
+                  type="text"
+                  maxlength="80"
+                  placeholder="输入标注文字"
+                />
+                <button id="saveChartText" type="button">确定</button>
+                <button id="cancelChartText" type="button">取消</button>
+              </div>
               <div class="chart-levels" id="chartLevels" aria-hidden="true">
                 <div class="level-line range-high" id="rangeHighLine">
                   <span>高 <b id="rangeHighPrice">--</b></span>
@@ -352,21 +640,112 @@
                 </div>
               </div>
             </div>
-
-            <div class="chart-legend" aria-label="图表图例">
-              <span><i class="legend-line fast"></i>EMA 9</span>
-              <span><i class="legend-line slow"></i>EMA 21</span>
-              <span><i class="legend-bar"></i>成交量</span>
-              <span class="chart-range-readout">
-                区间高 <b id="rangeHighText">--</b>
-                <i></i>
-                低 <b id="rangeLowText">--</b>
-              </span>
-              <span class="chart-gesture-hint">
-                滚轮缩放 · 拖拽平移 · 双击复位
-              </span>
-              <span class="chart-lag" id="chartLag">数据间隔 --</span>
             </div>
+
+              <div class="chart-legend" aria-label="图表图例">
+                <span><i class="legend-line fast"></i><b id="legendEma">EMA 9 · 21 · 55</b></span>
+                <span id="legendSarWrap" class="hidden"><i class="legend-dot sar"></i>SAR</span>
+                <span id="legendSuperTrendWrap" class="hidden"><i class="legend-line supertrend"></i>超级趋势</span>
+                <span id="legendDonchianWrap" class="hidden"><i class="legend-band"></i>唐奇安</span>
+                <span id="legendSupportWrap" class="hidden"><i class="legend-line support"></i>撑压</span>
+                <span><i class="legend-bar"></i>成交量</span>
+                <span id="legendMacdWrap" class="hidden"><i class="legend-line macd"></i>MACD</span>
+                <span id="legendKdjWrap" class="hidden"><i class="legend-line kdj"></i>KDJ</span>
+                <span class="chart-range-readout">
+                  区间高 <b id="rangeHighText">--</b>
+                  <i></i>
+                  低 <b id="rangeLowText">--</b>
+                </span>
+                <span class="chart-gesture-hint">
+                  滚轮缩放 · 拖拽平移 · 双击复位
+                </span>
+                <span class="chart-lag" id="chartLag">数据间隔 --</span>
+              </div>
+            </div>
+
+            <aside class="market-depth-panel" aria-label="市场委托和最新成交">
+              <div class="depth-tabs" role="tablist" aria-label="委托数据">
+                <button
+                  class="active"
+                  type="button"
+                  data-depth-view="book"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  委托订单
+                </button>
+                <button
+                  type="button"
+                  data-depth-view="trades"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  最新成交
+                </button>
+                <span id="depthSource">等待盘口</span>
+              </div>
+
+              <div class="depth-overview">
+                <div>
+                  <span>卖盘</span>
+                  <strong id="depthAskTotal">--</strong>
+                </div>
+                <div>
+                  <span>买盘</span>
+                  <strong id="depthBidTotal">--</strong>
+                </div>
+                <div>
+                  <span>买卖比</span>
+                  <strong id="depthRatio">--</strong>
+                </div>
+                <label>
+                  <span>价格精度</span>
+                  <select id="depthPrecision" aria-label="委托价格精度">
+                    <option value="auto">自动</option>
+                    <option value="0.1">0.1</option>
+                    <option value="0.01" selected>0.01</option>
+                    <option value="0.001">0.001</option>
+                    <option value="0.0001">0.0001</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="depth-book-view" id="depthBookView">
+                <div class="depth-columns">
+                  <span>价格(USDT)</span>
+                  <span>数量</span>
+                  <span>累计</span>
+                </div>
+                <div class="depth-asks" id="depthAsks">
+                  <div class="depth-empty">正在连接盘口</div>
+                </div>
+                <div class="depth-mid">
+                  <strong>
+                    <span id="depthMidPrice">--</span>
+                    <i id="depthDirection">·</i>
+                  </strong>
+                  <span id="depthSpread">价差 --</span>
+                </div>
+                <div class="depth-bids" id="depthBids">
+                  <div class="depth-empty">正在连接盘口</div>
+                </div>
+              </div>
+
+              <div class="depth-trades-view hidden" id="depthTradesView">
+                <div class="depth-columns">
+                  <span>时间</span>
+                  <span>价格(USDT)</span>
+                  <span>数量</span>
+                </div>
+                <div class="depth-trades" id="depthTrades">
+                  <div class="depth-empty">正在载入成交</div>
+                </div>
+              </div>
+
+              <p class="depth-foot" id="depthFoot">
+                公开市场盘口 · 等待首次同步
+              </p>
+            </aside>
           </section>
 
           <section class="analysis-grid">
@@ -511,6 +890,81 @@
                 <p id="indicatorNote">
                   指标只描述当前结构，不替代表略过滤与仓位控制。
                 </p>
+              </div>
+            </article>
+
+            <article class="opening-command-panel" id="openingCommandPanel">
+              <div class="opening-command-head">
+                <div>
+                  <span class="section-kicker">行情触发</span>
+                  <h2>开仓指令</h2>
+                </div>
+                <div class="opening-command-actions">
+                  <span class="opening-command-status" id="openingCommandStatus">
+                    等待有效信号
+                  </span>
+                  <button
+                    class="quiet-button opening-push-toggle"
+                    id="openingPushToggle"
+                    type="button"
+                  >
+                    开启推送
+                  </button>
+                  <button
+                    class="quiet-button"
+                    id="copyOpeningCommand"
+                    type="button"
+                    disabled
+                  >
+                    复制指令
+                  </button>
+                </div>
+              </div>
+
+              <div class="opening-command-empty" id="openingCommandEmpty">
+                <span></span>
+                <div>
+                  <strong>等待新的方向信号</strong>
+                  <p>当自选币从等待状态转为偏多或偏空时，会自动生成开仓指令并提醒。</p>
+                </div>
+              </div>
+
+              <div class="opening-command-content hidden" id="openingCommandContent">
+                <pre class="opening-command-template" id="openingCommandText"></pre>
+                <dl class="opening-command-metrics">
+                  <div>
+                    <dt>仓位数量</dt>
+                    <dd id="commandQuantity">--</dd>
+                  </div>
+                  <div>
+                    <dt>名义仓位</dt>
+                    <dd id="commandNotional">--</dd>
+                  </div>
+                  <div>
+                    <dt>止损距离</dt>
+                    <dd id="commandStopDistance">--</dd>
+                  </div>
+                  <div>
+                    <dt>止盈距离</dt>
+                    <dd id="commandTakeDistance">--</dd>
+                  </div>
+                  <div>
+                    <dt>盈亏比</dt>
+                    <dd id="commandRiskReward">--</dd>
+                  </div>
+                  <div>
+                    <dt>估算强平</dt>
+                    <dd id="commandLiquidation">--</dd>
+                  </div>
+                  <div>
+                    <dt>止损亏损</dt>
+                    <dd id="commandLoss">--</dd>
+                  </div>
+                  <div>
+                    <dt>止盈收益</dt>
+                    <dd id="commandProfit">--</dd>
+                  </div>
+                </dl>
               </div>
             </article>
           </section>
@@ -1214,7 +1668,7 @@
                 <span class="module-symbol" id="reviewTradeBadge">0 笔</span>
               </div>
               <p>
-                记录已完成的交易，按账户影响与 R 倍数检查执行质量。数据只保存在当前浏览器。
+                记录已完成的交易，按账户影响与 R 倍数检查执行质量。数据会同步到当前研究账户。
               </p>
             </div>
             <div class="module-actions">
@@ -1596,6 +2050,126 @@
       </footer>
     </div>
 
+    <dialog
+      class="market-dialog indicator-dialog"
+      id="indicatorDialog"
+      aria-labelledby="indicatorDialogTitle"
+    >
+      <div class="dialog-shell">
+        <div class="dialog-head">
+          <div>
+            <span class="section-kicker">图表指标</span>
+            <h2 id="indicatorDialogTitle">指标与参数</h2>
+          </div>
+          <button
+            class="icon-button dialog-close"
+            id="closeIndicatorDialog"
+            aria-label="关闭"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="indicator-settings-grid">
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartEmaEnabled" type="checkbox" />
+              <span><i class="legend-line fast"></i>EMA 均线</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>周期 1<input id="chartEmaPeriod1" type="number" min="2" max="250" /></label>
+              <label>周期 2<input id="chartEmaPeriod2" type="number" min="2" max="250" /></label>
+              <label>周期 3<input id="chartEmaPeriod3" type="number" min="2" max="250" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartSarEnabled" type="checkbox" />
+              <span><i class="legend-dot sar"></i>SAR 抛物线</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>起始<input id="chartSarStart" type="number" min="0.001" max="0.2" step="0.001" /></label>
+              <label>步长<input id="chartSarStep" type="number" min="0.001" max="0.2" step="0.001" /></label>
+              <label>上限<input id="chartSarMax" type="number" min="0.01" max="1" step="0.01" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartSrEnabled" type="checkbox" />
+              <span><i class="legend-line support"></i>自动撑压线</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>摆动窗口<input id="chartSrPivot" type="number" min="1" max="10" /></label>
+              <label>ATR 聚类<input id="chartSrCluster" type="number" min="0.05" max="2" step="0.05" /></label>
+              <label>各保留<input id="chartSrMax" type="number" min="1" max="6" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartSuperEnabled" type="checkbox" />
+              <span><i class="legend-line supertrend"></i>超级趋势</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>ATR 周期<input id="chartSuperPeriod" type="number" min="2" max="100" /></label>
+              <label>ATR 倍数<input id="chartSuperMultiplier" type="number" min="0.5" max="10" step="0.1" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartDonchianEnabled" type="checkbox" />
+              <span><i class="legend-band"></i>唐奇安通道</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>周期<input id="chartDonchianPeriod" type="number" min="2" max="200" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartMacdEnabled" type="checkbox" />
+              <span><i class="legend-line macd"></i>MACD 副图</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>快线<input id="chartMacdFast" type="number" min="2" max="100" /></label>
+              <label>慢线<input id="chartMacdSlow" type="number" min="3" max="200" /></label>
+              <label>信号线<input id="chartMacdSignal" type="number" min="2" max="100" /></label>
+            </div>
+          </section>
+
+          <section class="indicator-setting-card">
+            <label class="indicator-setting-title">
+              <input id="chartKdjEnabled" type="checkbox" />
+              <span><i class="legend-line kdj"></i>KDJ 副图</span>
+            </label>
+            <div class="indicator-param-row">
+              <label>周期<input id="chartKdjPeriod" type="number" min="2" max="100" /></label>
+              <label>K 平滑<input id="chartKdjK" type="number" min="1" max="50" /></label>
+              <label>D 平滑<input id="chartKdjD" type="number" min="1" max="50" /></label>
+            </div>
+          </section>
+        </div>
+
+        <p class="indicator-dialog-note">
+          MACD 和 KDJ 最多同时显示两个副图；参数会自动应用到当前币种与周期并保存。
+        </p>
+        <div class="dialog-foot">
+          <button class="quiet-button" id="resetIndicatorSettings" type="button">
+            恢复默认指标
+          </button>
+          <button class="primary-button" id="saveIndicatorSettings" type="button">
+            完成
+          </button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog class="market-dialog" id="marketDialog" aria-labelledby="dialogTitle">
       <form method="dialog" class="dialog-shell">
         <div class="dialog-head">
@@ -1737,7 +2311,7 @@
         </div>
 
         <div class="dialog-foot">
-          <p>交易数据仅保存在本浏览器，不会上传。</p>
+          <p>交易数据会同步到当前研究账户。</p>
           <button class="primary-button" id="saveTradeButton" type="button">
             保存交易
           </button>
@@ -1745,7 +2319,83 @@
       </form>
     </dialog>
 
+    <dialog
+      class="market-dialog admin-dialog"
+      id="adminDialog"
+      aria-labelledby="adminDialogTitle"
+    >
+      <div class="dialog-shell">
+        <div class="dialog-head">
+          <div>
+            <span class="section-kicker">权限中心</span>
+            <h2 id="adminDialogTitle">后台管理</h2>
+          </div>
+          <button
+            class="icon-button dialog-close"
+            id="closeAdminDialog"
+            aria-label="关闭"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="admin-summary">
+          <div>
+            <span>账户总数</span>
+            <strong id="adminUserCount">--</strong>
+          </div>
+          <div>
+            <span>管理员</span>
+            <strong id="adminRoleCount">--</strong>
+          </div>
+        </div>
+
+        <p class="admin-status" id="adminStatus" role="status"></p>
+        <div class="admin-user-list" id="adminUserList">
+          <div class="admin-empty">正在载入账户</div>
+        </div>
+      </div>
+    </dialog>
+
+    <aside
+      class="opening-alert"
+      id="openingAlert"
+      role="alert"
+      aria-live="assertive"
+      hidden
+    >
+      <div class="opening-alert-head">
+        <span class="opening-alert-signal">
+          <i></i>
+          新开仓信号
+        </span>
+        <button
+          class="opening-alert-close"
+          id="openingAlertClose"
+          type="button"
+          aria-label="关闭提醒"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </div>
+      <strong id="openingAlertTitle">ETHUSDT · 区间做空</strong>
+      <p id="openingAlertSummary">200X 全仓 · 30U 保证金</p>
+      <button class="opening-alert-open" id="openingAlertOpen" type="button">
+        查看完整指令
+      </button>
+    </aside>
+
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+    <script src="/auth-config.js"></script>
+    <script src="/vendor/supabase.js"></script>
+    <script src="/auth.js"></script>
+    <script src="/cloud-sync.js"></script>
+    <script src="/admin.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

@@ -15,7 +15,10 @@
     settings: "axiom.settings.v2",
     reviewTrades: "axiom.reviewTrades.v1",
     liveTest: "axiom.liveStrategyTest.v1",
-    learning: "axiom.adaptiveLearning.v1"
+    liveTests: "axiom.liveStrategyTests.v2",
+    learning: "axiom.adaptiveLearning.v1",
+    openingSignals: "axiom.openingSignals.v1",
+    chartWorkspaces: "axiom.chartWorkspaces.v1"
   };
   const INTERVALS = {
     "5m": 5 * 60 * 1000,
@@ -28,9 +31,54 @@
   };
   const SYNC_INTERVALS = {
     tickers: 5000,
+    depth: 4000,
     candles: 10000,
     live: 15000,
     scan: 20000
+  };
+  const DEFAULT_CHART_CONFIG = {
+    ema: {
+      enabled: true,
+      periods: [9, 21, 55],
+      colors: ["#7fb0ff", "#e8b464", "#a78bfa"]
+    },
+    sar: {
+      enabled: false,
+      start: 0.02,
+      step: 0.02,
+      max: 0.2
+    },
+    supportResistance: {
+      enabled: true,
+      pivotWindow: 2,
+      clusterAtr: 0.35,
+      maxLevels: 3
+    },
+    supertrend: {
+      enabled: false,
+      period: 10,
+      multiplier: 3
+    },
+    donchian: {
+      enabled: false,
+      period: 20
+    },
+    macd: {
+      enabled: false,
+      fast: 12,
+      slow: 26,
+      signal: 9
+    },
+    kdj: {
+      enabled: false,
+      period: 9,
+      kPeriod: 3,
+      dPeriod: 3
+    }
+  };
+  const DEFAULT_CHART_STYLE = {
+    color: "#7fb0ff",
+    lineWidth: 1.5
   };
   const LEARNING_FEATURES = [
     "EMA 趋势",
@@ -46,7 +94,7 @@
   );
   const state = {
     watchlist: readStoredWatchlist(),
-    selected: localStorage.getItem(STORAGE_KEYS.selected) || "BTCUSDT",
+    selected: readBusinessItem(STORAGE_KEYS.selected) || "BTCUSDT",
     settings: readStoredSettings(),
     interval: "15m",
     tickers: new Map(),
@@ -88,6 +136,31 @@
       interval: null
     },
     learning: readStoredLearning(),
+    openingSignals: readStoredOpeningSignals(),
+    chartWorkspaces: readStoredChartWorkspaces(),
+    chartUi: {
+      tool: "cursor",
+      selectedDrawingId: null,
+      draft: null,
+      interaction: null,
+      undo: [],
+      redo: [],
+      style: { ...DEFAULT_CHART_STYLE },
+      textPoint: null,
+      geometry: null
+    },
+    depth: {
+      asks: [],
+      bids: [],
+      trades: [],
+      provider: null,
+      updatedAt: null,
+      error: null,
+      loading: false,
+      view: "book",
+      precision: 0.01,
+      loadToken: 0
+    },
     learningModel: null,
     learningPrediction: null,
     instruments: [],
@@ -114,16 +187,33 @@
   let chartObserver;
   let refreshInFlight = false;
   let fullSyncInFlight = false;
+  let openingAlertTimer = null;
   const syncChannel =
     "BroadcastChannel" in window
       ? new BroadcastChannel("axiom-web-sync-v1")
       : null;
   const externalSyncSeen = new Map();
 
+  function businessStorageKey(baseKey) {
+    return window.AxiomAuth?.storageKey(baseKey) || `axiom.pending-auth.${baseKey}`;
+  }
+
+  function readBusinessItem(baseKey) {
+    return localStorage.getItem(businessStorageKey(baseKey));
+  }
+
+  function writeBusinessItem(baseKey, value) {
+    localStorage.setItem(businessStorageKey(baseKey), value);
+  }
+
+  function removeBusinessItem(baseKey) {
+    localStorage.removeItem(businessStorageKey(baseKey));
+  }
+
   function readStoredWatchlist() {
     try {
       const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.watchlist) || "null"
+        readBusinessItem(STORAGE_KEYS.watchlist) || "null"
       );
       if (Array.isArray(parsed)) {
         const valid = parsed
@@ -141,7 +231,7 @@
   function readStoredTrades() {
     try {
       const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.reviewTrades) || "[]"
+        readBusinessItem(STORAGE_KEYS.reviewTrades) || "[]"
       );
       if (!Array.isArray(parsed)) return [];
       return parsed
@@ -155,7 +245,7 @@
   function readStoredLiveTest() {
     try {
       const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.liveTest) || "null"
+        readBusinessItem(STORAGE_KEYS.liveTest) || "null"
       );
       if (!parsed || typeof parsed !== "object" || !parsed.params) return null;
       return {
@@ -177,7 +267,7 @@
   function readStoredLiveTests() {
     try {
       const parsed = JSON.parse(
-        localStorage.getItem("axiom.liveStrategyTests.v2") || "null"
+        readBusinessItem(STORAGE_KEYS.liveTests) || "null"
       );
       if (parsed && typeof parsed === "object") {
         const sessions = {};
@@ -218,7 +308,7 @@
     };
     try {
       const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.learning) || "null"
+        readBusinessItem(STORAGE_KEYS.learning) || "null"
       );
       if (!parsed || typeof parsed !== "object") return defaults;
       return {
@@ -250,7 +340,7 @@
     };
     try {
       const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.settings) || "null"
+        readBusinessItem(STORAGE_KEYS.settings) || "null"
       );
       if (!parsed || typeof parsed !== "object") return defaults;
       return {
@@ -276,6 +366,139 @@
     }
   }
 
+  function normalizeChartConfig(input = {}) {
+    const source = input && typeof input === "object" ? input : {};
+    return {
+      ema: {
+        ...DEFAULT_CHART_CONFIG.ema,
+        ...(source.ema || {}),
+        periods: Array.isArray(source.ema?.periods)
+          ? source.ema.periods.slice(0, 3).map((value, index) =>
+              Math.round(clampNumber(value, 2, 250, DEFAULT_CHART_CONFIG.ema.periods[index]))
+            )
+          : [...DEFAULT_CHART_CONFIG.ema.periods]
+      },
+      sar: {
+        ...DEFAULT_CHART_CONFIG.sar,
+        ...(source.sar || {}),
+        start: clampNumber(source.sar?.start, 0.001, 0.2, 0.02),
+        step: clampNumber(source.sar?.step, 0.001, 0.2, 0.02),
+        max: clampNumber(source.sar?.max, 0.01, 1, 0.2)
+      },
+      supportResistance: {
+        ...DEFAULT_CHART_CONFIG.supportResistance,
+        ...(source.supportResistance || {}),
+        pivotWindow: Math.round(
+          clampNumber(source.supportResistance?.pivotWindow, 1, 10, 2)
+        ),
+        clusterAtr: clampNumber(
+          source.supportResistance?.clusterAtr,
+          0.05,
+          2,
+          0.35
+        ),
+        maxLevels: Math.round(
+          clampNumber(source.supportResistance?.maxLevels, 1, 6, 3)
+        )
+      },
+      supertrend: {
+        ...DEFAULT_CHART_CONFIG.supertrend,
+        ...(source.supertrend || {}),
+        period: Math.round(
+          clampNumber(source.supertrend?.period, 2, 100, 10)
+        ),
+        multiplier: clampNumber(
+          source.supertrend?.multiplier,
+          0.5,
+          10,
+          3
+        )
+      },
+      donchian: {
+        ...DEFAULT_CHART_CONFIG.donchian,
+        ...(source.donchian || {}),
+        period: Math.round(
+          clampNumber(source.donchian?.period, 2, 200, 20)
+        )
+      },
+      macd: {
+        ...DEFAULT_CHART_CONFIG.macd,
+        ...(source.macd || {}),
+        fast: Math.round(clampNumber(source.macd?.fast, 2, 100, 12)),
+        slow: Math.round(clampNumber(source.macd?.slow, 3, 200, 26)),
+        signal: Math.round(clampNumber(source.macd?.signal, 2, 100, 9))
+      },
+      kdj: {
+        ...DEFAULT_CHART_CONFIG.kdj,
+        ...(source.kdj || {}),
+        period: Math.round(clampNumber(source.kdj?.period, 2, 100, 9)),
+        kPeriod: Math.round(clampNumber(source.kdj?.kPeriod, 1, 50, 3)),
+        dPeriod: Math.round(clampNumber(source.kdj?.dPeriod, 1, 50, 3))
+      }
+    };
+  }
+
+  function readStoredChartWorkspaces() {
+    try {
+      const parsed = JSON.parse(
+        readBusinessItem(STORAGE_KEYS.chartWorkspaces) || "{}"
+      );
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {};
+      }
+      return Object.fromEntries(
+        Object.entries(parsed).flatMap(([key, value]) => {
+          if (!key.includes(":") || !value || typeof value !== "object") {
+            return [];
+          }
+          return [
+            [
+              key,
+              {
+                config: normalizeChartConfig(value.config),
+                drawings: Array.isArray(value.drawings)
+                  ? value.drawings.slice(0, 300)
+                  : [],
+                updatedAt: Number(value.updatedAt) || 0
+              }
+            ]
+          ];
+        })
+      );
+    } catch {
+      return {};
+    }
+  }
+
+  function readStoredOpeningSignals() {
+    const defaults = {
+      directions: {},
+      current: null,
+      history: [],
+      notificationsEnabled: false
+    };
+    try {
+      const parsed = JSON.parse(
+        readBusinessItem(STORAGE_KEYS.openingSignals) || "null"
+      );
+      if (!parsed || typeof parsed !== "object") return defaults;
+      return {
+        directions:
+          parsed.directions && typeof parsed.directions === "object"
+            ? parsed.directions
+            : {},
+        current:
+          parsed.current && typeof parsed.current === "object"
+            ? parsed.current
+            : null,
+        history: Array.isArray(parsed.history) ? parsed.history.slice(0, 40) : [],
+        notificationsEnabled: parsed.notificationsEnabled === true
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
   function clampNumber(value, min, max, fallback) {
     const number = Number(value);
     if (!Number.isFinite(number)) return fallback;
@@ -283,13 +506,89 @@
   }
 
   function persistState() {
-    localStorage.setItem(
+    writeBusinessItem(
       STORAGE_KEYS.watchlist,
       JSON.stringify(state.watchlist)
     );
-    localStorage.setItem(STORAGE_KEYS.selected, state.selected);
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+    writeBusinessItem(STORAGE_KEYS.selected, state.selected);
+    writeBusinessItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
     broadcastSync("preferences");
+    window.AxiomCloud?.queueSave("preferences");
+  }
+
+  function hydrateStateFromStorage() {
+    state.watchlist = readStoredWatchlist();
+    const storedSelected = readBusinessItem(STORAGE_KEYS.selected);
+    state.selected =
+      storedSelected && state.watchlist.includes(storedSelected)
+        ? storedSelected
+        : state.watchlist[0];
+    state.settings = readStoredSettings();
+    state.reviewTrades = readStoredTrades();
+    state.liveTests = readStoredLiveTests();
+    state.liveTest =
+      state.liveTests[`${state.selected}:${state.interval}`] ||
+      Object.values(state.liveTests).sort(
+        (a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0)
+      )[0] ||
+      null;
+    state.learning = readStoredLearning();
+    state.learningModel =
+      state.learning.models[learningKey(state.selected, state.interval)] || null;
+    state.openingSignals = readStoredOpeningSignals();
+    state.chartWorkspaces = readStoredChartWorkspaces();
+  }
+
+  function chartWorkspaceKey(symbol = state.selected, interval = state.interval) {
+    return `${symbol}:${interval}`;
+  }
+
+  function getChartWorkspace() {
+    const key = chartWorkspaceKey();
+    if (!state.chartWorkspaces[key]) {
+      state.chartWorkspaces[key] = {
+        config: normalizeChartConfig(),
+        drawings: [],
+        updatedAt: 0
+      };
+    } else {
+      state.chartWorkspaces[key].config = normalizeChartConfig(
+        state.chartWorkspaces[key].config
+      );
+      state.chartWorkspaces[key].drawings = Array.isArray(
+        state.chartWorkspaces[key].drawings
+      )
+        ? state.chartWorkspaces[key].drawings.slice(0, 300)
+        : [];
+    }
+    return state.chartWorkspaces[key];
+  }
+
+  function persistChartWorkspace({ broadcast = true } = {}) {
+    const key = chartWorkspaceKey();
+    const workspace = getChartWorkspace();
+    workspace.drawings = workspace.drawings.slice(0, 300);
+    workspace.updatedAt = Date.now();
+    writeBusinessItem(
+      STORAGE_KEYS.chartWorkspaces,
+      JSON.stringify(state.chartWorkspaces)
+    );
+    if (broadcast) broadcastSync("chart", { chartKey: key });
+    window.AxiomCloud?.queueSave("chart", { chartKey: key });
+  }
+
+  function activateChartWorkspace() {
+    state.chartUi.tool = "cursor";
+    state.chartUi.selectedDrawingId = null;
+    state.chartUi.draft = null;
+    state.chartUi.interaction = null;
+    state.chartUi.undo = [];
+    state.chartUi.redo = [];
+    state.chartUi.textPoint = null;
+    state.chartUi.geometry = null;
+    el.chartTextEditor?.classList.add("hidden");
+    renderIndicatorSettings();
+    renderDrawingToolbar();
   }
 
   function baseAsset(symbol) {
@@ -366,6 +665,292 @@
     }, 3200);
   }
 
+  function buildOpeningCommand(signal) {
+    const direction = signal.direction;
+    if (direction !== "long" && direction !== "short") return null;
+    const entry = Number(signal.entry);
+    const stop = Number(signal.stop);
+    const take = Number(signal.take);
+    if (
+      ![entry, stop, take].every((value) => Number.isFinite(value) && value > 0)
+    ) {
+      return null;
+    }
+    if (
+      (direction === "long" && (stop >= entry || take <= entry)) ||
+      (direction === "short" && (stop <= entry || take >= entry))
+    ) {
+      return null;
+    }
+
+    const leverage = clampNumber(state.settings.leverage, 1, 500, 200);
+    const accountEquity = clampNumber(
+      state.settings.accountEquity,
+      10,
+      10000000,
+      300
+    );
+    const capital = clampNumber(state.settings.capital, 10, 10000000, 30);
+    const marginMode = state.settings.marginMode === "isolated" ? "逐仓" : "全仓";
+    const notional = capital * leverage;
+    const quantity = notional / entry;
+    const stopMovePct = (Math.abs(entry - stop) / entry) * 100;
+    const takeMovePct = (Math.abs(take - entry) / entry) * 100;
+    const stopLossAmount = notional * (stopMovePct / 100);
+    const takeProfitAmount = notional * (takeMovePct / 100);
+    const accountRiskPct = (stopLossAmount / accountEquity) * 100;
+    const accountProfitPct = (takeProfitAmount / accountEquity) * 100;
+    const marginUsagePct = (capital / accountEquity) * 100;
+    const maintenanceMargin = notional * 0.004;
+    const estimatedFees = notional * 0.001;
+    const lossBuffer =
+      state.settings.marginMode === "isolated"
+        ? capital - maintenanceMargin - estimatedFees
+        : accountEquity - maintenanceMargin - estimatedFees;
+    const liquidationDistancePct = Math.max(
+      0.02,
+      (Math.max(0, lossBuffer) / notional) * 100
+    );
+    const directionFactor = direction === "long" ? 1 : -1;
+    const liquidationPrice =
+      entry * (1 - directionFactor * (liquidationDistancePct / 100));
+    const directionText = direction === "long" ? "区间做多" : "区间做空";
+    const signalTime = Number(signal.candleTime) || Date.now();
+    const command = {
+      id: `${signal.symbol}:${signal.interval}:${direction}:${signalTime}`,
+      symbol: signal.symbol,
+      interval: signal.interval,
+      direction,
+      directionText,
+      mode: "市价单",
+      marginMode,
+      leverage,
+      capital,
+      accountEquity,
+      marginUsagePct,
+      entry,
+      stop,
+      take,
+      notional,
+      quantity,
+      stopMovePct,
+      takeMovePct,
+      stopLossAmount,
+      takeProfitAmount,
+      accountRiskPct,
+      accountProfitPct,
+      riskReward: stopMovePct ? takeMovePct / stopMovePct : 0,
+      liquidationPrice,
+      liquidationDistancePct,
+      score: Number(signal.score) || 0,
+      confidence: Number(signal.confidence) || 0,
+      signalTime,
+      createdAt: Date.now()
+    };
+    command.text = [
+      "┌──────── 开仓指令 ────────",
+      `│ 币种： ${baseAsset(command.symbol)}`,
+      `│ 模式： ${command.mode}`,
+      `│ 杠杆： ${command.leverage}X（${command.marginMode}）`,
+      `│ 操作方向： ${command.directionText}`,
+      `│ 建仓量： ${formatCompact(command.capital)}u（占权益 ${command.marginUsagePct.toFixed(1)}%）`,
+      `│ 建仓点位： ${formatPrice(command.entry)}`,
+      `│ 止赢位： ${formatPrice(command.take)}`,
+      `│ 止损位： ${formatPrice(command.stop)}`,
+      "└──────────────────────────"
+    ].join("\n");
+    return command;
+  }
+
+  function persistOpeningSignals() {
+    state.openingSignals.history = state.openingSignals.history.slice(0, 40);
+    writeBusinessItem(
+      STORAGE_KEYS.openingSignals,
+      JSON.stringify(state.openingSignals)
+    );
+    broadcastSync("signals");
+  }
+
+  function renderOpeningCommand() {
+    const command = state.openingSignals.current;
+    const pushButton = el.openingPushToggle;
+    if (pushButton) {
+      const supported = "Notification" in window;
+      const permission = supported ? Notification.permission : "unsupported";
+      pushButton.classList.toggle(
+        "active",
+        state.openingSignals.notificationsEnabled && permission === "granted"
+      );
+      pushButton.textContent =
+        permission === "unsupported"
+          ? "浏览器不支持"
+          : permission === "denied"
+            ? "通知已禁用"
+            : state.openingSignals.notificationsEnabled
+              ? "推送已开启"
+              : "开启推送";
+    }
+
+    if (!command) {
+      el.openingCommandEmpty?.classList.remove("hidden");
+      el.openingCommandContent?.classList.add("hidden");
+      if (el.openingCommandStatus) {
+        el.openingCommandStatus.textContent = "等待有效信号";
+        el.openingCommandStatus.classList.remove("live");
+      }
+      if (el.copyOpeningCommand) el.copyOpeningCommand.disabled = true;
+      return;
+    }
+
+    el.openingCommandEmpty?.classList.add("hidden");
+    el.openingCommandContent?.classList.remove("hidden");
+    if (el.openingCommandText) el.openingCommandText.textContent = command.text;
+    if (el.copyOpeningCommand) el.copyOpeningCommand.disabled = false;
+    if (el.openingCommandStatus) {
+      el.openingCommandStatus.textContent =
+        `${command.symbol} · ${command.interval} · ${formatReviewDate(command.createdAt)}`;
+      el.openingCommandStatus.classList.add("live");
+    }
+    if (el.commandQuantity) {
+      el.commandQuantity.textContent = `${command.quantity.toFixed(5)} ${baseAsset(command.symbol)}`;
+    }
+    if (el.commandNotional) {
+      el.commandNotional.textContent = `${formatCompact(command.notional)} USDT`;
+    }
+    if (el.commandStopDistance) {
+      el.commandStopDistance.textContent = `${command.stopMovePct.toFixed(2)}%`;
+    }
+    if (el.commandTakeDistance) {
+      el.commandTakeDistance.textContent = `${command.takeMovePct.toFixed(2)}%`;
+    }
+    if (el.commandRiskReward) {
+      el.commandRiskReward.textContent = `1:${command.riskReward.toFixed(1)}`;
+    }
+    if (el.commandLiquidation) {
+      el.commandLiquidation.textContent =
+        `${formatPrice(command.liquidationPrice)} · ${command.liquidationDistancePct.toFixed(2)}%`;
+    }
+    if (el.commandLoss) {
+      el.commandLoss.textContent =
+        `${formatCompact(command.stopLossAmount)}U · 账户 -${command.accountRiskPct.toFixed(1)}%`;
+    }
+    if (el.commandProfit) {
+      el.commandProfit.textContent =
+        `${formatCompact(command.takeProfitAmount)}U · 账户 +${command.accountProfitPct.toFixed(1)}%`;
+    }
+  }
+
+  function showOpeningAlert(command) {
+    if (!el.openingAlert) return;
+    if (el.openingAlertTitle) {
+      el.openingAlertTitle.textContent =
+        `${command.symbol} · ${command.directionText}`;
+    }
+    if (el.openingAlertSummary) {
+      el.openingAlertSummary.textContent =
+        `${command.leverage}X ${command.marginMode} · ${formatCompact(command.capital)}U 保证金 · 入场 ${formatPrice(command.entry)}`;
+    }
+    el.openingAlert.hidden = false;
+    window.clearTimeout(openingAlertTimer);
+    openingAlertTimer = window.setTimeout(() => {
+      el.openingAlert.hidden = true;
+    }, 15000);
+
+    if (
+      state.openingSignals.notificationsEnabled &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      try {
+        const notification = new Notification(
+          `开仓指令 · ${command.symbol} ${command.interval}`,
+          {
+            body: `${command.directionText} · ${command.leverage}X ${command.marginMode} · ${formatCompact(command.capital)}U 保证金\n入场 ${formatPrice(command.entry)} · 止损 ${formatPrice(command.stop)} · 止盈 ${formatPrice(command.take)}`,
+            tag: `axiom-opening-${command.symbol}-${command.interval}`,
+            renotify: true
+          }
+        );
+        notification.onclick = () => {
+          window.focus();
+          el.openingCommandPanel?.scrollIntoView({
+            behavior: "smooth",
+            block: "center"
+          });
+          notification.close();
+        };
+      } catch {
+        // 浏览器可能临时拒绝通知，页面内提醒仍然可用。
+      }
+    }
+  }
+
+  function processOpeningSignal(signal) {
+    if (!signal?.symbol || !signal?.interval) return;
+    const marketKey = `${signal.symbol}:${signal.interval}`;
+    const previousDirection =
+      state.openingSignals.directions[marketKey] || "wait";
+
+    if (signal.direction !== "long" && signal.direction !== "short") {
+      if (previousDirection !== "wait") {
+        state.openingSignals.directions[marketKey] = "wait";
+        persistOpeningSignals();
+      }
+      return;
+    }
+    if (previousDirection === signal.direction) return;
+
+    const command = buildOpeningCommand(signal);
+    if (!command) return;
+    state.openingSignals.directions[marketKey] = signal.direction;
+    state.openingSignals.current = command;
+    state.openingSignals.history.unshift(command);
+    state.openingSignals.history = state.openingSignals.history
+      .filter(
+        (item, index, rows) =>
+          rows.findIndex((candidate) => candidate.id === item.id) === index
+      )
+      .slice(0, 40);
+    persistOpeningSignals();
+    renderOpeningCommand();
+    showOpeningAlert(command);
+  }
+
+  async function toggleOpeningPush() {
+    if (!("Notification" in window)) {
+      showToast("当前浏览器不支持系统通知，页面内提醒仍会正常显示", "error");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      showToast("浏览器通知已被禁用，请在站点权限中重新开启", "error");
+      renderOpeningCommand();
+      return;
+    }
+    if (state.openingSignals.notificationsEnabled) {
+      state.openingSignals.notificationsEnabled = false;
+      persistOpeningSignals();
+      renderOpeningCommand();
+      showToast("浏览器推送已关闭，页面内提醒继续保留");
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    state.openingSignals.notificationsEnabled = permission === "granted";
+    persistOpeningSignals();
+    renderOpeningCommand();
+    if (permission === "granted") {
+      showToast("开仓指令推送已开启");
+    } else {
+      showToast("未获得通知权限，页面内提醒仍会正常显示", "error");
+    }
+  }
+
+  function openOpeningCommandPanel() {
+    el.openingAlert && (el.openingAlert.hidden = true);
+    el.openingCommandPanel?.scrollIntoView({
+      behavior: "smooth",
+      block: "center"
+    });
+  }
+
   function syncAgeText() {
     if (!state.lastSyncAt) return "等待首次同步";
     const seconds = Math.max(
@@ -400,8 +985,13 @@
     updateMobileSyncStatus();
   }
 
-  function broadcastSync(scope) {
-    syncChannel?.postMessage({ scope, at: Date.now() });
+  function broadcastSync(scope, detail = {}) {
+    syncChannel?.postMessage({
+      scope,
+      userId: window.AxiomAuth?.user?.id || "",
+      at: Date.now(),
+      ...detail
+    });
   }
 
   function applyExternalSync(scope) {
@@ -411,7 +1001,7 @@
 
     if (scope === "preferences") {
       state.watchlist = readStoredWatchlist();
-      const storedSelected = localStorage.getItem(STORAGE_KEYS.selected);
+      const storedSelected = readBusinessItem(STORAGE_KEYS.selected);
       state.selected =
         storedSelected && state.watchlist.includes(storedSelected)
           ? storedSelected
@@ -442,8 +1032,35 @@
     } else if (scope === "review") {
       state.reviewTrades = readStoredTrades();
       renderReviewModule();
+    } else if (scope === "signals") {
+      state.openingSignals = readStoredOpeningSignals();
+      renderOpeningCommand();
+    } else if (scope === "chart") {
+      const key = chartWorkspaceKey();
+      const previous = state.chartWorkspaces[key];
+      const next = readStoredChartWorkspaces();
+      const changed =
+        JSON.stringify({
+          config: previous?.config,
+          drawings: previous?.drawings
+        }) !==
+        JSON.stringify({
+          config: next[key]?.config,
+          drawings: next[key]?.drawings
+        });
+      state.chartWorkspaces = next;
+      if (changed) {
+        activateChartWorkspace();
+        drawChart();
+        updateChartLevels();
+      }
     }
     markDataSynced("网页数据已同步");
+  }
+
+  function applyCloudSync(scope) {
+    externalSyncSeen.delete(scope);
+    applyExternalSync(scope);
   }
 
   async function syncAllVisibleData({ manual = false } = {}) {
@@ -453,7 +1070,8 @@
     try {
       const tasks = [
         refreshTickers(),
-        loadCandles({ silent: true })
+        loadCandles({ silent: true }),
+        refreshMarketDepth()
       ];
       if (state.view === "terminal") tasks.push(runMarketScan());
       if (
@@ -465,7 +1083,7 @@
       }
       await Promise.allSettled(tasks);
       markDataSynced("全部数据已同步");
-      if (manual) showToast("行情、K线、策略与验证数据已同步");
+      if (manual) showToast("行情、K线、委托、成交与策略数据已同步");
     } finally {
       fullSyncInFlight = false;
       el.mobileSyncRefresh?.classList.remove("is-refreshing");
@@ -719,6 +1337,153 @@
     );
   }
 
+  function directBookSide(rows) {
+    let total = 0;
+    return (rows || []).map((row) => {
+      const price = Number(row[0]);
+      const size = Number(row[1]);
+      total += size;
+      return { price, size, total };
+    });
+  }
+
+  async function directOrderBookSource(source, symbol, limit, signal) {
+    let asks;
+    let bids;
+    if (source === "OKX Swap") {
+      const body = await fetchJsonWithTimeout(
+        `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(
+          directSwapSymbol(symbol)
+        )}&sz=${limit}`,
+        8000,
+        signal
+      );
+      const row = body.data?.[0];
+      if (!row) throw new Error(`${source} 盘口为空`);
+      asks = directBookSide(row.asks);
+      bids = directBookSide(row.bids);
+    } else if (source === "Bybit Futures") {
+      const body = await fetchJsonWithTimeout(
+        `https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${encodeURIComponent(
+          symbol
+        )}&limit=${limit}`,
+        8000,
+        signal
+      );
+      asks = directBookSide(body.result?.a);
+      bids = directBookSide(body.result?.b);
+    } else {
+      const host =
+        source === "Binance Spot"
+          ? "https://api.binance.com/api/v3/depth"
+          : "https://fapi.binance.com/fapi/v1/depth";
+      const body = await fetchJsonWithTimeout(
+        `${host}?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,
+        8000,
+        signal
+      );
+      asks = directBookSide(body.asks);
+      bids = directBookSide(body.bids);
+    }
+    if (!asks.length || !bids.length) throw new Error(`${source} 盘口数据不完整`);
+    return {
+      ok: true,
+      symbol,
+      provider: `${source} · 直连`,
+      transport: "browser",
+      asks,
+      bids,
+      updatedAt: Date.now()
+    };
+  }
+
+  async function directOrderBook(symbol, limit, signal) {
+    return Promise.any(
+      [
+        "Binance Futures",
+        "OKX Swap",
+        "Bybit Futures",
+        "Binance Spot"
+      ].map((source) =>
+        directOrderBookSource(source, symbol, limit, signal)
+      )
+    );
+  }
+
+  async function directTradesSource(source, symbol, limit, signal) {
+    let trades;
+    if (source === "OKX Swap") {
+      const body = await fetchJsonWithTimeout(
+        `https://www.okx.com/api/v5/market/trades?instId=${encodeURIComponent(
+          directSwapSymbol(symbol)
+        )}&limit=${limit}`,
+        8000,
+        signal
+      );
+      trades = (body.data || []).map((row) => ({
+        id: String(row.tradeId),
+        time: Number(row.ts),
+        price: Number(row.px),
+        size: Number(row.sz),
+        side: row.side === "buy" ? "buy" : "sell"
+      }));
+    } else if (source === "Bybit Futures") {
+      const body = await fetchJsonWithTimeout(
+        `https://api.bybit.com/v5/market/recent-trade?category=linear&symbol=${encodeURIComponent(
+          symbol
+        )}&limit=${limit}`,
+        8000,
+        signal
+      );
+      trades = (body.result?.list || []).map((row) => ({
+        id: String(row.execId),
+        time: Number(row.time),
+        price: Number(row.price),
+        size: Number(row.size),
+        side: row.side === "Buy" ? "buy" : "sell"
+      }));
+    } else {
+      const host =
+        source === "Binance Spot"
+          ? "https://api.binance.com/api/v3/trades"
+          : "https://fapi.binance.com/fapi/v1/trades";
+      const rows = await fetchJsonWithTimeout(
+        `${host}?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,
+        8000,
+        signal
+      );
+      trades = rows.map((row) => ({
+        id: String(row.id),
+        time: Number(row.time),
+        price: Number(row.price),
+        size: Number(row.qty),
+        side: row.isBuyerMaker ? "sell" : "buy"
+      }));
+    }
+    if (!trades.length) throw new Error(`${source} 成交数据为空`);
+    return {
+      ok: true,
+      symbol,
+      provider: `${source} · 直连`,
+      transport: "browser",
+      trades,
+      updatedAt: Date.now()
+    };
+  }
+
+  async function directRecentTrades(symbol, limit, signal) {
+    return Promise.any(
+      [
+        "Binance Futures",
+        "OKX Swap",
+        "Bybit Futures",
+        "Binance Spot"
+      ].map((source) =>
+        directTradesSource(source, symbol, limit, signal)
+      )
+    );
+  }
+
   async function directInstruments(signal) {
     const [exchangeInfo, tickers] = await Promise.all([
       fetchJsonWithTimeout(
@@ -778,6 +1543,20 @@
         requestUrl.searchParams.get("symbol"),
         requestUrl.searchParams.get("interval"),
         requestUrl.searchParams.get("limit"),
+        signal
+      );
+    }
+    if (requestUrl.pathname === "/api/orderbook") {
+      return directOrderBook(
+        requestUrl.searchParams.get("symbol"),
+        Number(requestUrl.searchParams.get("limit") || 20),
+        signal
+      );
+    }
+    if (requestUrl.pathname === "/api/trades") {
+      return directRecentTrades(
+        requestUrl.searchParams.get("symbol"),
+        Number(requestUrl.searchParams.get("limit") || 30),
         signal
       );
     }
@@ -1011,6 +1790,7 @@
       setSourceStatus(`${provider} · 已同步`, "ok");
       renderMarketHeader();
       updateStrategyLabels();
+      renderDepthPanel();
       drawChart();
       if (manual) showToast("实时行情与策略已刷新");
     } catch (error) {
@@ -1026,6 +1806,226 @@
       refreshInFlight = false;
       el.refreshButton.classList.remove("is-refreshing");
     }
+  }
+
+  async function refreshMarketDepth({ manual = false } = {}) {
+    const symbol = state.selected;
+    const token = ++state.depth.loadToken;
+    state.depth.loading = true;
+    renderDepthPanel();
+    const [bookResult, tradesResult] = await Promise.allSettled([
+      apiFetch(
+        `/api/orderbook?symbol=${encodeURIComponent(symbol)}&limit=20`
+      ),
+      apiFetch(
+        `/api/trades?symbol=${encodeURIComponent(symbol)}&limit=30`
+      )
+    ]);
+    if (token !== state.depth.loadToken || symbol !== state.selected) return;
+
+    const errors = [];
+    if (bookResult.status === "fulfilled") {
+      state.depth.asks = bookResult.value.asks || [];
+      state.depth.bids = bookResult.value.bids || [];
+      state.depth.provider = bookResult.value.provider || state.depth.provider;
+      state.depth.updatedAt =
+        bookResult.value.updatedAt || state.depth.updatedAt;
+    } else {
+      errors.push(bookResult.reason?.message || "盘口加载失败");
+    }
+    if (tradesResult.status === "fulfilled") {
+      state.depth.trades = tradesResult.value.trades || [];
+      state.depth.provider =
+        tradesResult.value.provider || state.depth.provider;
+      state.depth.updatedAt =
+        tradesResult.value.updatedAt || state.depth.updatedAt;
+    } else {
+      errors.push(tradesResult.reason?.message || "成交加载失败");
+    }
+    state.depth.error = errors.length === 2 ? errors.join("；") : null;
+    state.depth.loading = false;
+    renderDepthPanel();
+    if (manual) {
+      showToast(
+        errors.length ? "部分委托数据暂不可用" : "委托和成交数据已刷新",
+        errors.length ? "error" : "info"
+      );
+    }
+  }
+
+  function renderDepthPanel() {
+    if (!el.depthAsks || !el.depthBids || !el.depthTrades) return;
+    document.querySelectorAll("[data-depth-view]").forEach((button) => {
+      const active = button.dataset.depthView === state.depth.view;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-selected", String(active));
+    });
+    el.depthBookView?.classList.toggle("hidden", state.depth.view !== "book");
+    el.depthTradesView?.classList.toggle(
+      "hidden",
+      state.depth.view !== "trades"
+    );
+
+    const currentPrice = state.tickers.get(state.selected)?.price;
+    const precision =
+      state.depth.precision === "auto"
+        ? inferDepthPrecision(currentPrice)
+        : clampNumber(state.depth.precision, 0.000001, 100, 0.01);
+    const aggregatedAsks = aggregateDepthLevels(
+      state.depth.asks,
+      precision,
+      "ask"
+    );
+    const aggregatedBids = aggregateDepthLevels(
+      state.depth.bids,
+      precision,
+      "bid"
+    );
+    const bestAsk = aggregatedAsks[0]?.price;
+    const bestBid = aggregatedBids[0]?.price;
+    const askTotal = aggregatedAsks.at(-1)?.total || 0;
+    const bidTotal = aggregatedBids.at(-1)?.total || 0;
+    if (el.depthMidPrice) {
+      el.depthMidPrice.textContent = formatDepthPrice(currentPrice, precision);
+    }
+    if (el.depthSpread) {
+      const spread =
+        Number.isFinite(bestAsk) && Number.isFinite(bestBid)
+          ? Math.max(0, bestAsk - bestBid)
+          : null;
+      el.depthSpread.textContent =
+        spread === null
+          ? "价差 --"
+          : `价差 ${formatDepthPrice(spread, precision)} · ${((spread / bestAsk) * 10000).toFixed(1)} bps`;
+    }
+    if (el.depthDirection) {
+      const latestSide = state.depth.trades[0]?.side;
+      el.depthDirection.textContent =
+        latestSide === "buy" ? "↑" : latestSide === "sell" ? "↓" : "·";
+      el.depthDirection.className =
+        latestSide === "buy" ? "up" : latestSide === "sell" ? "down" : "";
+    }
+    if (el.depthAskTotal) {
+      el.depthAskTotal.textContent = formatCompact(askTotal);
+    }
+    if (el.depthBidTotal) {
+      el.depthBidTotal.textContent = formatCompact(bidTotal);
+    }
+    if (el.depthRatio) {
+      el.depthRatio.textContent = askTotal
+        ? `${(bidTotal / askTotal).toFixed(2)} : 1`
+        : "--";
+    }
+    if (el.depthSource) {
+      el.depthSource.textContent = state.depth.provider || "等待盘口";
+    }
+
+    const visibleRows = 10;
+    const asks = aggregatedAsks.slice(0, visibleRows).reverse();
+    const bids = aggregatedBids.slice(0, visibleRows);
+    const maxTotal = Math.max(
+      0,
+      ...asks.map((row) => row.total),
+      ...bids.map((row) => row.total)
+    );
+    const depthRows = (rows, side) =>
+      rows
+        .map(
+          (row) => `
+            <div class="depth-row ${side}${row.price === (side === "ask" ? bestAsk : bestBid) ? " best" : ""}" style="--depth-width:${maxTotal ? Math.min(100, (row.total / maxTotal) * 100) : 0}%">
+              <span>${formatDepthPrice(row.price, precision)}</span>
+              <span>${formatCompact(row.size)}</span>
+              <span>${formatCompact(row.total)}</span>
+            </div>
+          `
+        )
+        .join("");
+    el.depthAsks.innerHTML =
+      depthRows(asks, "ask") ||
+      '<div class="depth-empty">等待卖盘数据</div>';
+    el.depthBids.innerHTML =
+      depthRows(bids, "bid") ||
+      '<div class="depth-empty">等待买盘数据</div>';
+
+    if (el.depthTrades) {
+      el.depthTrades.innerHTML = state.depth.trades.length
+        ? state.depth.trades
+            .slice(0, 24)
+            .map(
+              (trade) => `
+                <div class="depth-row trade ${trade.side}">
+                  <span>${formatTradeTime(trade.time)}</span>
+                  <span>${formatPrice(trade.price)}</span>
+                  <span>${formatCompact(trade.size)}</span>
+                </div>
+              `
+            )
+            .join("")
+        : '<div class="depth-empty">等待最新成交</div>';
+    }
+
+    if (el.depthFoot) {
+      const updatedAt = state.depth.updatedAt
+        ? new Date(state.depth.updatedAt).toLocaleTimeString("zh-CN", {
+            hour12: false
+          })
+        : "--";
+      el.depthFoot.textContent = state.depth.error
+        ? state.depth.error
+        : state.depth.loading
+          ? "正在同步市场委托"
+          : `公开市场盘口 · ${updatedAt} 更新`;
+    }
+  }
+
+  function formatTradeTime(timestamp) {
+    const date = new Date(Number(timestamp));
+    if (Number.isNaN(date.getTime())) return "--";
+    return date.toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false
+    });
+  }
+
+  function aggregateDepthLevels(rows, precision, side) {
+    const buckets = new Map();
+    (rows || []).forEach((row) => {
+      const price = Math.round(row.price / precision) * precision;
+      buckets.set(price, (buckets.get(price) || 0) + row.size);
+    });
+    const levels = [...buckets.entries()]
+      .map(([price, size]) => ({ price, size }))
+      .sort((a, b) => (side === "ask" ? a.price - b.price : b.price - a.price));
+    let total = 0;
+    return levels.map((level) => {
+      total += level.size;
+      return { ...level, total };
+    });
+  }
+
+  function inferDepthPrecision(price) {
+    const value = Number(price);
+    if (!Number.isFinite(value) || value <= 0) return 0.01;
+    if (value >= 100) return 0.01;
+    if (value >= 1) return 0.001;
+    if (value >= 0.1) return 0.0001;
+    if (value >= 0.01) return 0.00001;
+    return 0.000001;
+  }
+
+  function formatDepthPrice(value, precision) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "--";
+    const digits = Math.max(
+      0,
+      Math.min(8, Math.ceil(-Math.log10(Math.max(precision, 0.00000001))))
+    );
+    return new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    }).format(number);
   }
 
   async function loadCandles({ silent = false } = {}) {
@@ -1179,6 +2179,189 @@
     const signal = emaSeries(line, 9);
     const histogram = line.map((value, index) => value - signal[index]);
     return { line, signal, histogram };
+  }
+
+  function macdSeriesWithParams(values, fastPeriod, slowPeriod, signalPeriod) {
+    const fast = emaSeries(values, fastPeriod);
+    const slow = emaSeries(values, slowPeriod);
+    const line = values.map((_, index) => fast[index] - slow[index]);
+    const signal = emaSeries(line, signalPeriod);
+    const histogram = line.map((value, index) => value - signal[index]);
+    return { line, signal, histogram };
+  }
+
+  function parabolicSarSeries(candles, start = 0.02, step = 0.02, max = 0.2) {
+    if (!candles.length) return [];
+    let rising = candles[0].close >= candles[0].open;
+    let acceleration = start;
+    let extreme = rising ? candles[0].high : candles[0].low;
+    let sar = rising ? candles[0].low : candles[0].high;
+    const result = [{ value: sar, rising }];
+    for (let index = 1; index < candles.length; index += 1) {
+      sar += acceleration * (extreme - sar);
+      if (rising) {
+        sar = Math.min(sar, candles[index - 1].low);
+        if (index > 1) sar = Math.min(sar, candles[index - 2].low);
+        if (candles[index].low < sar) {
+          rising = false;
+          sar = extreme;
+          extreme = candles[index].low;
+          acceleration = start;
+        } else if (candles[index].high > extreme) {
+          extreme = candles[index].high;
+          acceleration = Math.min(max, acceleration + step);
+        }
+      } else {
+        sar = Math.max(sar, candles[index - 1].high);
+        if (index > 1) sar = Math.max(sar, candles[index - 2].high);
+        if (candles[index].high > sar) {
+          rising = true;
+          sar = extreme;
+          extreme = candles[index].high;
+          acceleration = start;
+        } else if (candles[index].low < extreme) {
+          extreme = candles[index].low;
+          acceleration = Math.min(max, acceleration + step);
+        }
+      }
+      result.push({ value: sar, rising });
+    }
+    return result;
+  }
+
+  function supertrendSeries(candles, period = 10, multiplier = 3) {
+    if (candles.length <= period) return [];
+    const atr = atrSeries(candles, period);
+    const result = [];
+    let previousUpper = null;
+    let previousLower = null;
+    let previousClose = null;
+    let rising = true;
+    candles.forEach((candle, index) => {
+      const mid = (candle.high + candle.low) / 2;
+      const currentAtr = atr[index] || (candle.high - candle.low);
+      const basicUpper = mid + multiplier * currentAtr;
+      const basicLower = mid - multiplier * currentAtr;
+      const finalUpper =
+        previousUpper === null ||
+        basicUpper < previousUpper ||
+        (previousClose !== null && previousClose > previousUpper)
+          ? basicUpper
+          : previousUpper;
+      const finalLower =
+        previousLower === null ||
+        basicLower > previousLower ||
+        (previousClose !== null && previousClose < previousLower)
+          ? basicLower
+          : previousLower;
+      if (previousClose !== null) {
+        if (rising && candle.close < finalLower) rising = false;
+        else if (!rising && candle.close > finalUpper) rising = true;
+      }
+      result.push({
+        value: rising ? finalLower : finalUpper,
+        rising
+      });
+      previousUpper = finalUpper;
+      previousLower = finalLower;
+      previousClose = candle.close;
+    });
+    return result;
+  }
+
+  function donchianSeries(candles, period = 20) {
+    const result = [];
+    for (let index = 0; index < candles.length; index += 1) {
+      if (index < period - 1) {
+        result.push(null);
+        continue;
+      }
+      const window = candles.slice(index - period + 1, index + 1);
+      const upper = Math.max(...window.map((item) => item.high));
+      const lower = Math.min(...window.map((item) => item.low));
+      result.push({ upper, lower, middle: (upper + lower) / 2 });
+    }
+    return result;
+  }
+
+  function kdjSeries(candles, period = 9, kSmooth = 3, dSmooth = 3) {
+    const result = [];
+    let previousK = 50;
+    let previousD = 50;
+    candles.forEach((candle, index) => {
+      if (index < period - 1) {
+        result.push(null);
+        return;
+      }
+      const window = candles.slice(index - period + 1, index + 1);
+      const highest = Math.max(...window.map((item) => item.high));
+      const lowest = Math.min(...window.map((item) => item.low));
+      const rsv =
+        highest === lowest
+          ? 50
+          : ((candle.close - lowest) / (highest - lowest)) * 100;
+      const k =
+        ((Math.max(1, kSmooth) - 1) * previousK + rsv) /
+        Math.max(1, kSmooth);
+      const d =
+        ((Math.max(1, dSmooth) - 1) * previousD + k) /
+        Math.max(1, dSmooth);
+      const j = 3 * k - 2 * d;
+      result.push({ k, d, j });
+      previousK = k;
+      previousD = d;
+    });
+    return result;
+  }
+
+  function automaticSupportResistance(candles, config) {
+    const windowSize = Math.max(1, Math.round(config.pivotWindow || 2));
+    const maxLevels = Math.max(1, Math.round(config.maxLevels || 3));
+    const source = candles.slice(-120);
+    if (source.length < windowSize * 2 + 3) {
+      return { supports: [], resistances: [] };
+    }
+    const atr = atrSeries(candles, 14).at(-1) || source.at(-1).close * 0.01;
+    const tolerance = Math.max(0.0000001, atr * (config.clusterAtr || 0.35));
+    const pivots = [];
+    for (let index = windowSize; index < source.length - windowSize; index += 1) {
+      const candle = source[index];
+      const neighbors = [
+        ...source.slice(index - windowSize, index),
+        ...source.slice(index + 1, index + windowSize + 1)
+      ];
+      const isHigh = neighbors.every((item) => candle.high >= item.high);
+      const isLow = neighbors.every((item) => candle.low <= item.low);
+      if (isHigh) pivots.push(candle.high);
+      if (isLow) pivots.push(candle.low);
+    }
+    const clusters = [];
+    pivots.forEach((price) => {
+      const match = clusters.find(
+        (cluster) => Math.abs(cluster.price - price) <= tolerance
+      );
+      if (match) {
+        match.price =
+          (match.price * match.touches + price) / (match.touches + 1);
+        match.touches += 1;
+      } else {
+        clusters.push({ price, touches: 1 });
+      }
+    });
+    const latestPrice = source.at(-1).close;
+    const ranked = clusters.sort(
+      (a, b) =>
+        b.touches - a.touches ||
+        Math.abs(a.price - latestPrice) - Math.abs(b.price - latestPrice)
+    );
+    return {
+      supports: ranked
+        .filter((level) => level.price < latestPrice)
+        .slice(0, maxLevels),
+      resistances: ranked
+        .filter((level) => level.price > latestPrice)
+        .slice(0, maxLevels)
+    };
   }
 
   function calculateStrategySnapshot(candles) {
@@ -1437,6 +2620,19 @@
 
     renderStrategy();
     updateRiskPanel();
+    const latestCandle = state.candles.at(-1);
+    processOpeningSignal({
+      symbol: state.selected,
+      interval: state.interval,
+      direction,
+      score,
+      confidence,
+      entry,
+      stop: strategyStop,
+      take: strategyTake,
+      price: latestCandle?.close,
+      candleTime: latestCandle?.time
+    });
   }
 
   function clamp(value, min, max) {
@@ -1789,6 +2985,661 @@
     el.chartZoomReset.disabled = isFull && view.start === 0;
   }
 
+  function enabledChartSubpanes() {
+    const config = getChartWorkspace().config;
+    const panes = [];
+    if (config.macd.enabled) panes.push("macd");
+    if (config.kdj.enabled) panes.push("kdj");
+    return panes.slice(0, 2);
+  }
+
+  function getChartLayout(width, height, subpaneCount = 0) {
+    const plotTop = width < 600 ? 72 : 43;
+    const timeAxisHeight = 24;
+    const contentBottom = height - timeAxisHeight;
+    const volumeHeight = width < 600 ? 48 : 58;
+    const subHeight = width < 600 ? 82 : 96;
+    const subGap = 8;
+    const subTotal =
+      subpaneCount > 0
+        ? subpaneCount * subHeight + Math.max(0, subpaneCount - 1) * subGap
+        : 0;
+    const volumeBottom =
+      contentBottom - subTotal - (subpaneCount > 0 ? subGap : 0);
+    const volumeTop = volumeBottom - volumeHeight;
+    const plotBottom = Math.max(plotTop + 150, volumeTop - 12);
+    const panes = [];
+    let paneTop = volumeBottom + subGap;
+    (subpaneCount ? enabledChartSubpanes() : []).forEach((kind) => {
+      panes.push({ kind, top: paneTop, bottom: paneTop + subHeight });
+      paneTop += subHeight + subGap;
+    });
+    return {
+      plot: {
+        left: 10,
+        right: width - 62,
+        top: plotTop,
+        bottom: plotBottom
+      },
+      volume: {
+        top: volumeTop,
+        bottom: volumeBottom
+      },
+      panes,
+      timeAxisY: height - 8
+    };
+  }
+
+  function renderIndicatorSettings() {
+    const config = getChartWorkspace().config;
+    const checkboxes = {
+      chartEmaEnabled: config.ema.enabled,
+      chartSarEnabled: config.sar.enabled,
+      chartSrEnabled: config.supportResistance.enabled,
+      chartSuperEnabled: config.supertrend.enabled,
+      chartDonchianEnabled: config.donchian.enabled,
+      chartMacdEnabled: config.macd.enabled,
+      chartKdjEnabled: config.kdj.enabled
+    };
+    Object.entries(checkboxes).forEach(([id, checked]) => {
+      if (el[id]) el[id].checked = checked;
+    });
+    const enabledCount = Object.values(checkboxes).filter(Boolean).length;
+    if (el.indicatorManagerButton) {
+      el.indicatorManagerButton.textContent = `指标 ${enabledCount}`;
+      el.indicatorManagerButton.title = `当前开启 ${enabledCount} 类图表指标`;
+    }
+    const values = {
+      chartEmaPeriod1: config.ema.periods[0],
+      chartEmaPeriod2: config.ema.periods[1],
+      chartEmaPeriod3: config.ema.periods[2],
+      chartSarStart: config.sar.start,
+      chartSarStep: config.sar.step,
+      chartSarMax: config.sar.max,
+      chartSrPivot: config.supportResistance.pivotWindow,
+      chartSrCluster: config.supportResistance.clusterAtr,
+      chartSrMax: config.supportResistance.maxLevels,
+      chartSuperPeriod: config.supertrend.period,
+      chartSuperMultiplier: config.supertrend.multiplier,
+      chartDonchianPeriod: config.donchian.period,
+      chartMacdFast: config.macd.fast,
+      chartMacdSlow: config.macd.slow,
+      chartMacdSignal: config.macd.signal,
+      chartKdjPeriod: config.kdj.period,
+      chartKdjK: config.kdj.kPeriod,
+      chartKdjD: config.kdj.dPeriod
+    };
+    Object.entries(values).forEach(([id, value]) => {
+      if (el[id]) el[id].value = String(value);
+    });
+    el.indicatorToggle?.classList.toggle("active", config.ema.enabled);
+    el.indicatorToggle?.setAttribute(
+      "aria-pressed",
+      String(config.ema.enabled)
+    );
+    state.showIndicators = config.ema.enabled;
+    if (el.legendEma) {
+      el.legendEma.textContent = `EMA ${config.ema.periods.join(" · ")}`;
+    }
+    el.legendSarWrap?.classList.toggle("hidden", !config.sar.enabled);
+    el.legendSuperTrendWrap?.classList.toggle(
+      "hidden",
+      !config.supertrend.enabled
+    );
+    el.legendDonchianWrap?.classList.toggle(
+      "hidden",
+      !config.donchian.enabled
+    );
+    el.legendSupportWrap?.classList.toggle(
+      "hidden",
+      !config.supportResistance.enabled
+    );
+    el.legendMacdWrap?.classList.toggle("hidden", !config.macd.enabled);
+    el.legendKdjWrap?.classList.toggle("hidden", !config.kdj.enabled);
+    const subCount = enabledChartSubpanes().length;
+    if (el.chartStage) el.chartStage.dataset.subpanes = String(subCount);
+  }
+
+  function readIndicatorSettingsFromUI() {
+    const workspace = getChartWorkspace();
+    const config = workspace.config;
+    config.ema = {
+      ...config.ema,
+      enabled: Boolean(el.chartEmaEnabled?.checked),
+      periods: [
+        Number(el.chartEmaPeriod1?.value),
+        Number(el.chartEmaPeriod2?.value),
+        Number(el.chartEmaPeriod3?.value)
+      ]
+    };
+    config.sar = {
+      ...config.sar,
+      enabled: Boolean(el.chartSarEnabled?.checked),
+      start: Number(el.chartSarStart?.value),
+      step: Number(el.chartSarStep?.value),
+      max: Number(el.chartSarMax?.value)
+    };
+    config.supportResistance = {
+      ...config.supportResistance,
+      enabled: Boolean(el.chartSrEnabled?.checked),
+      pivotWindow: Number(el.chartSrPivot?.value),
+      clusterAtr: Number(el.chartSrCluster?.value),
+      maxLevels: Number(el.chartSrMax?.value)
+    };
+    config.supertrend = {
+      ...config.supertrend,
+      enabled: Boolean(el.chartSuperEnabled?.checked),
+      period: Number(el.chartSuperPeriod?.value),
+      multiplier: Number(el.chartSuperMultiplier?.value)
+    };
+    config.donchian = {
+      ...config.donchian,
+      enabled: Boolean(el.chartDonchianEnabled?.checked),
+      period: Number(el.chartDonchianPeriod?.value)
+    };
+    config.macd = {
+      ...config.macd,
+      enabled: Boolean(el.chartMacdEnabled?.checked),
+      fast: Number(el.chartMacdFast?.value),
+      slow: Number(el.chartMacdSlow?.value),
+      signal: Number(el.chartMacdSignal?.value)
+    };
+    config.kdj = {
+      ...config.kdj,
+      enabled: Boolean(el.chartKdjEnabled?.checked),
+      period: Number(el.chartKdjPeriod?.value),
+      kPeriod: Number(el.chartKdjK?.value),
+      dPeriod: Number(el.chartKdjD?.value)
+    };
+    workspace.config = normalizeChartConfig(config);
+    if (workspace.config.macd.slow <= workspace.config.macd.fast) {
+      workspace.config.macd.slow = workspace.config.macd.fast + 1;
+    }
+    persistChartWorkspace();
+    renderIndicatorSettings();
+    drawChart();
+    updateChartLevels();
+  }
+
+  function renderDrawingToolbar() {
+    document.querySelectorAll("[data-chart-tool]").forEach((button) => {
+      const active = button.dataset.chartTool === state.chartUi.tool;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    document.querySelectorAll("[data-chart-color]").forEach((button) => {
+      button.classList.toggle(
+        "active",
+        button.dataset.chartColor === state.chartUi.style.color
+      );
+    });
+    document.querySelectorAll("[data-chart-width]").forEach((button) => {
+      button.classList.toggle(
+        "active",
+        Number(button.dataset.chartWidth) === state.chartUi.style.lineWidth
+      );
+    });
+    if (el.deleteChartDrawing) {
+      el.deleteChartDrawing.disabled = !state.chartUi.selectedDrawingId;
+    }
+    if (el.undoChartDrawing) {
+      el.undoChartDrawing.disabled = state.chartUi.undo.length === 0;
+    }
+    if (el.redoChartDrawing) {
+      el.redoChartDrawing.disabled = state.chartUi.redo.length === 0;
+    }
+    el.priceChart?.classList.toggle(
+      "drawing-mode",
+      state.chartUi.tool !== "cursor"
+    );
+  }
+
+  function setChartTool(tool) {
+    state.chartUi.tool = tool;
+    state.chartUi.draft = null;
+    state.chartUi.interaction = null;
+    if (tool !== "cursor") state.chartUi.selectedDrawingId = null;
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function chartDrawingSnapshot() {
+    return JSON.stringify(getChartWorkspace().drawings);
+  }
+
+  function pushChartUndo() {
+    state.chartUi.undo.push(chartDrawingSnapshot());
+    state.chartUi.undo = state.chartUi.undo.slice(-50);
+    state.chartUi.redo = [];
+    renderDrawingToolbar();
+  }
+
+  function undoChartDrawing() {
+    if (!state.chartUi.undo.length) return;
+    state.chartUi.redo.push(chartDrawingSnapshot());
+    const snapshot = state.chartUi.undo.pop();
+    getChartWorkspace().drawings = JSON.parse(snapshot);
+    state.chartUi.selectedDrawingId = null;
+    persistChartWorkspace();
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function redoChartDrawing() {
+    if (!state.chartUi.redo.length) return;
+    state.chartUi.undo.push(chartDrawingSnapshot());
+    const snapshot = state.chartUi.redo.pop();
+    getChartWorkspace().drawings = JSON.parse(snapshot);
+    state.chartUi.selectedDrawingId = null;
+    persistChartWorkspace();
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function deleteSelectedChartDrawing() {
+    const id = state.chartUi.selectedDrawingId;
+    if (!id) return;
+    pushChartUndo();
+    const workspace = getChartWorkspace();
+    workspace.drawings = workspace.drawings.filter((item) => item.id !== id);
+    state.chartUi.selectedDrawingId = null;
+    persistChartWorkspace();
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function clearAllChartDrawings() {
+    const workspace = getChartWorkspace();
+    if (!workspace.drawings.length) return;
+    pushChartUndo();
+    workspace.drawings = [];
+    state.chartUi.selectedDrawingId = null;
+    persistChartWorkspace();
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function chartTimeIndex(timestamp) {
+    let low = 0;
+    let high = state.candles.length - 1;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const current = state.candles[middle].time;
+      if (current === timestamp) return middle;
+      if (current < timestamp) low = middle + 1;
+      else high = middle - 1;
+    }
+    return high >= 0 ? high : 0;
+  }
+
+  function getMainChartGeometry() {
+    const rect = el.priceChart.getBoundingClientRect();
+    const cached = state.chartUi.geometry;
+    if (
+      cached &&
+      Math.abs(cached.rect.width - rect.width) < 0.5 &&
+      Math.abs(cached.rect.height - rect.height) < 0.5 &&
+      cached.view.total === state.candles.length &&
+      cached.selected === state.selected &&
+      cached.interval === state.interval
+    ) {
+      return cached;
+    }
+    const view = getChartView();
+    const subpaneCount = enabledChartSubpanes().length;
+    const layout = getChartLayout(rect.width, rect.height, subpaneCount);
+    const data = view.data;
+    if (!data.length) return null;
+    const lows = data.map((item) => item.low);
+    const highs = data.map((item) => item.high);
+    const rawMin = Math.min(...lows);
+    const rawMax = Math.max(...highs);
+    const padding = (rawMax - rawMin) * 0.08 || rawMax * 0.004;
+    const minPrice = rawMin - padding;
+    const maxPrice = rawMax + padding;
+    const priceRange = maxPrice - minPrice || 1;
+    const plotWidth = layout.plot.right - layout.plot.left;
+    const candleSpace = plotWidth / data.length;
+    const priceY = (price) =>
+      layout.plot.top +
+      ((maxPrice - price) / priceRange) *
+        (layout.plot.bottom - layout.plot.top);
+    const timeX = (timestamp) => {
+      const index = chartTimeIndex(timestamp);
+      return (
+        layout.plot.left +
+        (index - view.start + 0.5) * candleSpace
+      );
+    };
+    return {
+      selected: state.selected,
+      interval: state.interval,
+      rect,
+      view,
+      data,
+      layout,
+      minPrice,
+      maxPrice,
+      priceRange,
+      candleSpace,
+      priceY,
+      timeX
+    };
+  }
+
+  function chartPointFromEvent(event) {
+    const geometry = getMainChartGeometry();
+    if (!geometry) return null;
+    const x = clamp(
+      event.clientX - geometry.rect.left,
+      geometry.layout.plot.left,
+      geometry.layout.plot.right
+    );
+    const y = clamp(
+      event.clientY - geometry.rect.top,
+      geometry.layout.plot.top,
+      geometry.layout.plot.bottom
+    );
+    const indexInView = Math.floor(
+      (x - geometry.layout.plot.left) / geometry.candleSpace
+    );
+    const candleIndex = clamp(
+      geometry.view.start + indexInView,
+      geometry.view.start,
+      geometry.view.end - 1
+    );
+    const price =
+      geometry.maxPrice -
+      ((y - geometry.layout.plot.top) /
+        Math.max(1, geometry.layout.plot.bottom - geometry.layout.plot.top)) *
+        geometry.priceRange;
+    return {
+      x,
+      y,
+      time: state.candles[candleIndex]?.time || Date.now(),
+      price,
+      candleIndex
+    };
+  }
+
+  function distanceToSegment(point, start, end) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    if (!dx && !dy) return Math.hypot(point.x - start.x, point.y - start.y);
+    const ratio = clamp(
+      ((point.x - start.x) * dx + (point.y - start.y) * dy) /
+        (dx * dx + dy * dy),
+      0,
+      1
+    );
+    return Math.hypot(
+      point.x - (start.x + ratio * dx),
+      point.y - (start.y + ratio * dy)
+    );
+  }
+
+  function drawingScreenPoints(drawing, geometry) {
+    return (drawing.anchors || []).map((anchor) => ({
+      x: geometry.timeX(anchor.time),
+      y: geometry.priceY(anchor.price)
+    }));
+  }
+
+  function hitChartDrawing(event) {
+    const geometry = getMainChartGeometry();
+    if (!geometry) return null;
+    const point = chartPointFromEvent(event);
+    if (!point) return null;
+    const tolerance = geometry.rect.width < 600 ? 14 : 8;
+    const drawings = getChartWorkspace().drawings;
+    for (let index = drawings.length - 1; index >= 0; index -= 1) {
+      const drawing = drawings[index];
+      const points = drawingScreenPoints(drawing, geometry);
+      if (!points.length) continue;
+      for (let handleIndex = 0; handleIndex < points.length; handleIndex += 1) {
+        if (
+          Math.hypot(
+            point.x - points[handleIndex].x,
+            point.y - points[handleIndex].y
+          ) <= tolerance * 1.4
+        ) {
+          return { drawing, handleIndex };
+        }
+      }
+      let hit = false;
+      if (drawing.type === "horizontalLine") {
+        hit = Math.abs(point.y - points[0].y) <= tolerance;
+      } else if (drawing.type === "text") {
+        hit =
+          Math.abs(point.x - points[0].x) <= 80 &&
+          Math.abs(point.y - points[0].y) <= 14;
+      } else if (drawing.type === "rectangle" && points.length >= 2) {
+        const left = Math.min(points[0].x, points[1].x);
+        const right = Math.max(points[0].x, points[1].x);
+        const top = Math.min(points[0].y, points[1].y);
+        const bottom = Math.max(points[0].y, points[1].y);
+        hit =
+          (point.x >= left - tolerance &&
+            point.x <= right + tolerance &&
+            point.y >= top - tolerance &&
+            point.y <= bottom + tolerance) &&
+          (Math.abs(point.x - left) <= tolerance ||
+            Math.abs(point.x - right) <= tolerance ||
+            Math.abs(point.y - top) <= tolerance ||
+            Math.abs(point.y - bottom) <= tolerance);
+      } else if (drawing.type === "fibonacci" && points.length >= 2) {
+        const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+        hit = ratios.some((ratio) => {
+          const y = points[0].y + (points[1].y - points[0].y) * ratio;
+          return Math.abs(point.y - y) <= tolerance;
+        });
+      } else if (points.length >= 2) {
+        const start = points[0];
+        const end =
+          drawing.type === "ray"
+            ? {
+                x:
+                  points[1].x >= points[0].x
+                    ? geometry.layout.plot.right
+                    : geometry.layout.plot.left,
+                y:
+                  points[0].y +
+                  ((points[1].y - points[0].y) /
+                    Math.max(1, Math.abs(points[1].x - points[0].x))) *
+                    ((points[1].x >= points[0].x
+                      ? geometry.layout.plot.right
+                      : geometry.layout.plot.left) -
+                      points[0].x)
+              }
+            : points[1];
+        hit = distanceToSegment(point, start, end) <= tolerance;
+      }
+      if (hit) return { drawing, handleIndex: null };
+    }
+    return null;
+  }
+
+  function beginChartDrawing(event) {
+    const point = chartPointFromEvent(event);
+    if (!point) return false;
+    const tool = state.chartUi.tool;
+    if (tool === "cursor" || !tool) return false;
+    if (tool === "text") {
+      state.chartUi.textPoint = point;
+      if (el.chartTextEditor) {
+        el.chartTextEditor.style.left = `${clamp(
+          point.x + 8,
+          8,
+          el.priceChart.clientWidth - 270
+        )}px`;
+        el.chartTextEditor.style.top = `${clamp(
+          point.y - 20,
+          8,
+          el.priceChart.clientHeight - 50
+        )}px`;
+        el.chartTextEditor.classList.remove("hidden");
+        el.chartTextInput.value = "";
+        el.chartTextInput.focus();
+      }
+      return true;
+    }
+    const style = state.chartUi.style;
+    const anchor = { time: point.time, price: point.price };
+    if (tool === "horizontalLine") {
+      pushChartUndo();
+      const drawing = {
+        id: `drawing-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        type: tool,
+        anchors: [anchor],
+        color: style.color,
+        lineWidth: style.lineWidth,
+        visible: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      getChartWorkspace().drawings.push(drawing);
+      state.chartUi.selectedDrawingId = drawing.id;
+      state.chartUi.tool = "cursor";
+      persistChartWorkspace();
+      renderDrawingToolbar();
+      drawChart();
+      return true;
+    }
+    state.chartUi.draft = {
+      id: `draft-${Date.now()}`,
+      type: tool,
+      anchors: [anchor, { ...anchor }],
+      color: style.color,
+      lineWidth: style.lineWidth,
+      visible: true
+    };
+    state.chartUi.interaction = {
+      mode: "create",
+      pointerId: event.pointerId
+    };
+    el.priceChart.setPointerCapture?.(event.pointerId);
+    drawChart();
+    return true;
+  }
+
+  function updateChartDrawingInteraction(event) {
+    const point = chartPointFromEvent(event);
+    const interaction = state.chartUi.interaction;
+    if (!point || !interaction) return false;
+    const anchor = { time: point.time, price: point.price };
+    if (interaction.mode === "create" && state.chartUi.draft) {
+      state.chartUi.draft.anchors[1] = anchor;
+    } else if (interaction.mode === "handle") {
+      const drawing = getChartWorkspace().drawings.find(
+        (item) => item.id === interaction.drawingId
+      );
+      if (drawing) drawing.anchors[interaction.handleIndex] = anchor;
+    } else if (interaction.mode === "move") {
+      const drawing = getChartWorkspace().drawings.find(
+        (item) => item.id === interaction.drawingId
+      );
+      if (drawing) {
+        const timeDelta = point.time - interaction.startPoint.time;
+        const priceDelta = point.price - interaction.startPoint.price;
+        drawing.anchors = interaction.originalAnchors.map((item) => ({
+          time: item.time + timeDelta,
+          price: item.price + priceDelta
+        }));
+      }
+    }
+    drawChart();
+    return true;
+  }
+
+  function finishChartDrawingInteraction(event) {
+    const interaction = state.chartUi.interaction;
+    if (!interaction) return false;
+    try {
+      el.priceChart.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // 浏览器可能已经自动释放指针。
+    }
+    if (interaction.mode === "create" && state.chartUi.draft) {
+      const draft = state.chartUi.draft;
+      const start = draft.anchors[0];
+      const end = draft.anchors[1];
+      const geometry = getMainChartGeometry();
+      const visibleDistance =
+        geometry &&
+        Math.hypot(
+          geometry.timeX(end.time) - geometry.timeX(start.time),
+          geometry.priceY(end.price) - geometry.priceY(start.price)
+        );
+      if (draft.type === "measure") {
+        state.chartUi.draft = draft;
+      } else if (visibleDistance > 4) {
+        pushChartUndo();
+        const drawing = {
+          ...draft,
+          id: `drawing-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        getChartWorkspace().drawings.push(drawing);
+        state.chartUi.selectedDrawingId = drawing.id;
+        state.chartUi.draft = null;
+        state.chartUi.tool = "cursor";
+        persistChartWorkspace();
+      } else {
+        state.chartUi.draft = null;
+      }
+    } else if (
+      interaction.mode === "handle" ||
+      interaction.mode === "move"
+    ) {
+      const drawing = getChartWorkspace().drawings.find(
+        (item) => item.id === interaction.drawingId
+      );
+      if (drawing) drawing.updatedAt = Date.now();
+      persistChartWorkspace();
+    }
+    state.chartUi.interaction = null;
+    state.chartUi.undo.length && renderDrawingToolbar();
+    drawChart();
+    return true;
+  }
+
+  function saveChartTextDrawing() {
+    const text = String(el.chartTextInput?.value || "").trim();
+    const point = state.chartUi.textPoint;
+    if (!text || !point) {
+      cancelChartTextDrawing();
+      return;
+    }
+    pushChartUndo();
+    const drawing = {
+      id: `drawing-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      type: "text",
+      anchors: [{ time: point.time, price: point.price }],
+      color: state.chartUi.style.color,
+      lineWidth: state.chartUi.style.lineWidth,
+      text,
+      visible: true,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    getChartWorkspace().drawings.push(drawing);
+    state.chartUi.selectedDrawingId = drawing.id;
+    state.chartUi.textPoint = null;
+    state.chartUi.tool = "cursor";
+    el.chartTextEditor?.classList.add("hidden");
+    persistChartWorkspace();
+    renderDrawingToolbar();
+    drawChart();
+  }
+
+  function cancelChartTextDrawing() {
+    state.chartUi.textPoint = null;
+    el.chartTextEditor?.classList.add("hidden");
+    if (state.chartUi.tool === "text") state.chartUi.tool = "cursor";
+    renderDrawingToolbar();
+  }
+
   function resetChartView() {
     state.chartStart = 0;
     state.chartCount = state.candles.length;
@@ -1837,6 +3688,175 @@
     return { rect, dpr, width, height };
   }
 
+  function drawChartDrawing(context, drawing, geometry, selected = false) {
+    const points = drawingScreenPoints(drawing, geometry);
+    if (!points.length) return;
+    const color = drawing.color || DEFAULT_CHART_STYLE.color;
+    const lineWidth = Number(drawing.lineWidth) || 1.5;
+    context.save();
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = selected ? lineWidth + 1 : lineWidth;
+    context.lineJoin = "round";
+    context.lineCap = "round";
+    context.shadowColor = selected ? "rgba(255,255,255,.2)" : "transparent";
+    context.shadowBlur = selected ? 5 : 0;
+    if (drawing.type === "horizontalLine") {
+      const y = points[0].y;
+      context.setLineDash([6, 4]);
+      context.beginPath();
+      context.moveTo(geometry.layout.plot.left, y);
+      context.lineTo(geometry.layout.plot.right, y);
+      context.stroke();
+      context.setLineDash([]);
+      context.font = '9px "Bahnschrift", sans-serif';
+      const label = formatPrice(drawing.anchors[0].price);
+      const labelWidth = context.measureText(label).width + 10;
+      context.fillStyle = color;
+      context.fillRect(
+        geometry.layout.plot.right - labelWidth - 3,
+        y - 9,
+        labelWidth,
+        18
+      );
+      context.fillStyle = "#071015";
+      context.textAlign = "right";
+      context.fillText(label, geometry.layout.plot.right - 8, y + 3);
+    } else if (drawing.type === "rectangle" && points.length >= 2) {
+      const x = Math.min(points[0].x, points[1].x);
+      const y = Math.min(points[0].y, points[1].y);
+      const width = Math.abs(points[1].x - points[0].x);
+      const height = Math.abs(points[1].y - points[0].y);
+      context.globalAlpha = 0.12;
+      context.fillRect(x, y, width, height);
+      context.globalAlpha = 1;
+      context.strokeRect(x, y, width, height);
+    } else if (drawing.type === "fibonacci" && points.length >= 2) {
+      const start = points[0];
+      const end = points[1];
+      const left = Math.min(start.x, end.x);
+      const right = Math.max(start.x, end.x);
+      const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+      context.font = '8px "Bahnschrift", sans-serif';
+      ratios.forEach((ratio) => {
+        const y = start.y + (end.y - start.y) * ratio;
+        context.globalAlpha = ratio === 0 || ratio === 1 ? 0.9 : 0.65;
+        context.setLineDash([4, 4]);
+        context.beginPath();
+        context.moveTo(left, y);
+        context.lineTo(right, y);
+        context.stroke();
+        context.setLineDash([]);
+        context.fillText(
+          `${ratio.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} · ${formatPrice(
+            drawing.anchors[0].price +
+              (drawing.anchors[1].price - drawing.anchors[0].price) * ratio
+          )}`,
+          left + 5,
+          y - 4
+        );
+      });
+      context.globalAlpha = 1;
+    } else if (drawing.type === "text") {
+      const point = points[0];
+      const text = String(drawing.text || "");
+      context.font = '11px "Microsoft YaHei UI", sans-serif';
+      const width = Math.min(260, context.measureText(text).width + 14);
+      context.fillStyle = "rgba(8, 14, 17, 0.88)";
+      context.fillRect(point.x, point.y - 14, width, 22);
+      context.strokeStyle = color;
+      context.strokeRect(point.x, point.y - 14, width, 22);
+      context.fillStyle = color;
+      context.textAlign = "left";
+      context.fillText(text, point.x + 7, point.y + 1);
+    } else if (drawing.type === "measure" && points.length >= 2) {
+      const start = points[0];
+      const end = points[1];
+      const priceDelta =
+        drawing.anchors[1].price - drawing.anchors[0].price;
+      const percent =
+        (priceDelta / Math.max(Math.abs(drawing.anchors[0].price), 1e-9)) *
+        100;
+      const bars = Math.abs(
+        drawing.anchors[1].time - drawing.anchors[0].time
+      ) / INTERVALS[state.interval];
+      context.setLineDash([5, 4]);
+      context.beginPath();
+      context.moveTo(start.x, start.y);
+      context.lineTo(end.x, end.y);
+      context.stroke();
+      context.setLineDash([]);
+      context.fillStyle = "rgba(8, 14, 17, 0.9)";
+      context.fillRect(
+        Math.min(start.x, end.x) + 6,
+        Math.min(start.y, end.y) - 34,
+        185,
+        28
+      );
+      context.fillStyle = priceDelta >= 0 ? "#64d4ac" : "#ff6969";
+      context.font = '9px "Bahnschrift", sans-serif';
+      context.textAlign = "left";
+      context.fillText(
+        `${priceDelta >= 0 ? "+" : ""}${formatPrice(priceDelta)}  ${percent >= 0 ? "+" : ""}${percent.toFixed(2)}%  ${bars.toFixed(1)} 根`,
+        Math.min(start.x, end.x) + 12,
+        Math.min(start.y, end.y) - 16
+      );
+    } else if (points.length >= 2) {
+      const start = points[0];
+      let end = points[1];
+      context.beginPath();
+      context.moveTo(start.x, start.y);
+      if (drawing.type === "ray") {
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const targetX =
+          dx >= 0 ? geometry.layout.plot.right : geometry.layout.plot.left;
+        const ratio = (targetX - start.x) / (Math.abs(dx) < 0.001 ? 0.001 : dx);
+        end = { x: targetX, y: start.y + dy * ratio };
+      }
+      context.lineTo(end.x, end.y);
+      context.stroke();
+    }
+    if (selected) {
+      context.shadowBlur = 0;
+      points.forEach((point) => {
+        context.beginPath();
+        context.arc(point.x, point.y, 4, 0, Math.PI * 2);
+        context.fillStyle = "#071015";
+        context.fill();
+        context.strokeStyle = "#f0eee8";
+        context.lineWidth = 1.5;
+        context.stroke();
+      });
+    }
+    context.restore();
+  }
+
+  function drawChartDrawings(context, geometry) {
+    context.save();
+    context.beginPath();
+    context.rect(
+      geometry.layout.plot.left,
+      geometry.layout.plot.top,
+      geometry.layout.plot.right - geometry.layout.plot.left,
+      geometry.layout.plot.bottom - geometry.layout.plot.top
+    );
+    context.clip();
+    getChartWorkspace().drawings.forEach((drawing) => {
+      if (drawing.visible === false) return;
+      drawChartDrawing(
+        context,
+        drawing,
+        geometry,
+        drawing.id === state.chartUi.selectedDrawingId
+      );
+    });
+    if (state.chartUi.draft) {
+      drawChartDrawing(context, state.chartUi.draft, geometry, false);
+    }
+    context.restore();
+  }
+
   function drawChart() {
     const canvas = el.priceChart;
     const { rect, dpr } = resizeCanvas(canvas);
@@ -1849,23 +3869,69 @@
 
     const view = getChartView();
     const data = view.data;
-    const allCloses = state.candles.map((item) => item.close);
-    const ema9 = emaSeries(allCloses, 9).slice(view.start, view.end);
-    const ema21 = emaSeries(allCloses, 21).slice(view.start, view.end);
-    const plotTop = width < 600 ? 72 : 43;
-    const plotBottom = height - 82;
-    const plot = {
-      left: 10,
-      right: width - 62,
-      top: plotTop,
-      bottom: plotBottom
-    };
+    const workspace = getChartWorkspace();
+    const config = workspace.config;
+    const subpanes = enabledChartSubpanes();
+    const layout = getChartLayout(width, height, subpanes.length);
+    const plot = layout.plot;
+    const allCandles = state.candles;
+    const allCloses = allCandles.map((item) => item.close);
+    const emaValues = config.ema.enabled
+      ? config.ema.periods.map((period) => emaSeries(allCloses, period))
+      : [];
+    const sarValues = config.sar.enabled
+      ? parabolicSarSeries(
+          allCandles,
+          config.sar.start,
+          config.sar.step,
+          config.sar.max
+        )
+      : [];
+    const supertrendValues = config.supertrend.enabled
+      ? supertrendSeries(
+          allCandles,
+          config.supertrend.period,
+          config.supertrend.multiplier
+        )
+      : [];
+    const donchianValues = config.donchian.enabled
+      ? donchianSeries(allCandles, config.donchian.period)
+      : [];
+    const macdValues = config.macd.enabled
+      ? macdSeriesWithParams(
+          allCloses,
+          config.macd.fast,
+          config.macd.slow,
+          config.macd.signal
+        )
+      : null;
+    const kdjValues = config.kdj.enabled
+      ? kdjSeries(
+          allCandles,
+          config.kdj.period,
+          config.kdj.kPeriod,
+          config.kdj.dPeriod
+        )
+      : [];
+    const supportResistance = config.supportResistance.enabled
+      ? automaticSupportResistance(allCandles, config.supportResistance)
+      : { supports: [], resistances: [] };
     const plotWidth = plot.right - plot.left;
     const plotHeight = plot.bottom - plot.top;
     const lows = data.map((item) => item.low);
     const highs = data.map((item) => item.high);
-    const rawMin = Math.min(...lows);
-    const rawMax = Math.max(...highs);
+    const overlayValues = [
+      ...emaValues.flatMap((values) => values.slice(view.start, view.end)),
+      ...sarValues.slice(view.start, view.end).map((item) => item?.value),
+      ...supertrendValues.slice(view.start, view.end).map((item) => item?.value),
+      ...donchianValues
+        .slice(view.start, view.end)
+        .flatMap((item) => (item ? [item.upper, item.lower] : [])),
+      ...supportResistance.supports.map((item) => item.price),
+      ...supportResistance.resistances.map((item) => item.price)
+    ].filter((value) => Number.isFinite(value));
+    const rawMin = Math.min(...lows, ...overlayValues);
+    const rawMax = Math.max(...highs, ...overlayValues);
     const padding = (rawMax - rawMin) * 0.08 || rawMax * 0.004;
     const minPrice = rawMin - padding;
     const maxPrice = rawMax + padding;
@@ -1874,6 +3940,24 @@
       plot.top + ((maxPrice - value) / priceRange) * plotHeight;
     const candleSpace = plotWidth / data.length;
     const candleWidth = Math.max(1.5, Math.min(16, candleSpace * 0.62));
+    const timeX = (timestamp) => {
+      const index = chartTimeIndex(timestamp);
+      return plot.left + (index - view.start + 0.5) * candleSpace;
+    };
+    state.chartUi.geometry = {
+      selected: state.selected,
+      interval: state.interval,
+      rect,
+      view,
+      data,
+      layout,
+      minPrice,
+      maxPrice,
+      priceRange,
+      candleSpace,
+      priceY,
+      timeX
+    };
 
     context.fillStyle = "#0b0e11";
     context.fillRect(0, 0, width, height);
@@ -1968,9 +4052,118 @@
       }
     }
 
-    if (state.showIndicators) {
-      drawSeries(context, ema9, plot, priceY, candleSpace, "#7fb0ff", 1.2);
-      drawSeries(context, ema21, plot, priceY, candleSpace, "#e8b464", 1.1);
+    if (config.donchian.enabled) {
+      const visible = donchianValues.slice(view.start, view.end);
+      const upper = visible.map((item) => item?.upper);
+      const lower = visible.map((item) => item?.lower);
+      const middle = visible.map((item) => item?.middle);
+      context.save();
+      context.beginPath();
+      let started = false;
+      visible.forEach((item, index) => {
+        if (!item) return;
+        const x = plot.left + candleSpace * (index + 0.5);
+        const y = priceY(item.upper);
+        if (!started) {
+          context.moveTo(x, y);
+          started = true;
+        } else context.lineTo(x, y);
+      });
+      for (let index = visible.length - 1; index >= 0; index -= 1) {
+        if (!visible[index]) continue;
+        context.lineTo(
+          plot.left + candleSpace * (index + 0.5),
+          priceY(visible[index].lower)
+        );
+      }
+      context.closePath();
+      context.fillStyle = "rgba(107, 133, 165, 0.08)";
+      context.fill();
+      context.restore();
+      drawSeries(context, upper, plot, priceY, candleSpace, "#6b85a5", 1);
+      drawSeries(context, middle, plot, priceY, candleSpace, "rgba(107, 133, 165, 0.55)", 0.9);
+      drawSeries(context, lower, plot, priceY, candleSpace, "#6b85a5", 1);
+    }
+    if (config.supertrend.enabled) {
+      const visible = supertrendValues.slice(view.start, view.end);
+      context.save();
+      context.lineWidth = 1.35;
+      for (let index = 1; index < visible.length; index += 1) {
+        if (!visible[index - 1] || !visible[index]) continue;
+        context.strokeStyle = visible[index].rising ? "#64d4ac" : "#ff6969";
+        context.beginPath();
+        context.moveTo(
+          plot.left + candleSpace * (index - 0.5),
+          priceY(visible[index - 1].value)
+        );
+        context.lineTo(
+          plot.left + candleSpace * (index + 0.5),
+          priceY(visible[index].value)
+        );
+        context.stroke();
+      }
+      context.restore();
+    }
+    if (config.ema.enabled) {
+      emaValues.forEach((values, index) => {
+        drawSeries(
+          context,
+          values.slice(view.start, view.end),
+          plot,
+          priceY,
+          candleSpace,
+          config.ema.colors[index],
+          index === 2 ? 1 : 1.15
+        );
+      });
+    }
+    if (config.sar.enabled) {
+      const visible = sarValues.slice(view.start, view.end);
+      context.save();
+      visible.forEach((item, index) => {
+        if (!item) return;
+        context.beginPath();
+        context.fillStyle = item.rising ? "#64d4ac" : "#ff6969";
+        context.arc(
+          plot.left + candleSpace * (index + 0.5),
+          priceY(item.value),
+          1.7,
+          0,
+          Math.PI * 2
+        );
+        context.fill();
+      });
+      context.restore();
+    }
+    if (config.supportResistance.enabled) {
+      context.save();
+      context.font = '8px "Bahnschrift", sans-serif';
+      context.textAlign = "left";
+      [...supportResistance.supports, ...supportResistance.resistances].forEach(
+        (level, index) => {
+          const y = priceY(level.price);
+          if (y < plot.top || y > plot.bottom) return;
+          const support = level.price < data.at(-1).close;
+          context.strokeStyle = support
+            ? "rgba(100, 212, 172, 0.48)"
+            : "rgba(255, 105, 105, 0.48)";
+          context.setLineDash([3, 5]);
+          context.beginPath();
+          context.moveTo(plot.left, y);
+          context.lineTo(plot.right, y);
+          context.stroke();
+          context.setLineDash([]);
+          context.fillStyle = support
+            ? "rgba(100, 212, 172, 0.8)"
+            : "rgba(255, 105, 105, 0.8)";
+          context.fillText(
+            `${support ? "S" : "R"} ${formatPrice(level.price)} · ${level.touches}`,
+            plot.left + 5,
+            y - 4
+          );
+        }
+      );
+      context.restore();
     }
 
     const latestPrice = allCloses.at(-1);
@@ -1991,8 +4184,8 @@
       context.fillText(formatPrice(latestPrice), plot.right + 7, latestY + 3);
     }
 
-    const volumeTop = plot.bottom + 14;
-    const volumeBottom = height - 24;
+    const volumeTop = layout.volume.top;
+    const volumeBottom = layout.volume.bottom;
     const maxVolume = Math.max(...data.map((item) => item.volume)) || 1;
     context.fillStyle = "#4f5962";
     context.font = '8px "Bahnschrift", sans-serif';
@@ -2023,9 +4216,21 @@
       context.fillText(
         formatChartTime(data[dataIndex].time),
         clamp(x, 24, width - 56),
-        height - 8
+        layout.timeAxisY
       );
     }
+
+    drawChartSubpanes(
+      context,
+      layout.panes,
+      view,
+      macdValues,
+      kdjValues,
+      plot,
+      candleSpace,
+      priceY
+    );
+    drawChartDrawings(context, state.chartUi.geometry);
 
     const hoverLocalIndex =
       state.hoverIndex === null ? -1 : state.hoverIndex - view.start;
@@ -2038,7 +4243,7 @@
       context.strokeStyle = "rgba(232, 237, 239, 0.22)";
       context.beginPath();
       context.moveTo(x, plot.top);
-      context.lineTo(x, volumeBottom);
+      context.lineTo(layout.panes.at(-1)?.bottom || volumeBottom);
       context.moveTo(plot.left, y);
       context.lineTo(plot.right, y);
       context.stroke();
@@ -2072,6 +4277,150 @@
     } else {
       updateChartOhlc(data.at(-1));
     }
+  }
+
+  function drawChartSubpanes(
+    context,
+    panes,
+    view,
+    macdValues,
+    kdjValues,
+    plot,
+    candleSpace
+  ) {
+    const drawPanePath = (values, mapY, color, width = 1) => {
+      context.save();
+      context.beginPath();
+      let started = false;
+      values.forEach((value, index) => {
+        if (!Number.isFinite(value)) return;
+        const x = plot.left + candleSpace * (index + 0.5);
+        const y = mapY(value);
+        if (!started) {
+          context.moveTo(x, y);
+          started = true;
+        } else context.lineTo(x, y);
+      });
+      context.strokeStyle = color;
+      context.lineWidth = width;
+      context.lineJoin = "round";
+      context.stroke();
+      context.restore();
+    };
+    panes.forEach((pane) => {
+      const paneHeight = pane.bottom - pane.top;
+      context.fillStyle = "rgba(7, 10, 12, 0.92)";
+      context.fillRect(plot.left, pane.top, plot.right - plot.left, paneHeight);
+      context.strokeStyle = "rgba(232, 237, 239, 0.07)";
+      context.beginPath();
+      context.moveTo(plot.left, pane.top);
+      context.lineTo(plot.right, pane.top);
+      context.moveTo(plot.left, pane.bottom);
+      context.lineTo(plot.right, pane.bottom);
+      context.stroke();
+      context.font = '8px "Bahnschrift", sans-serif';
+      context.textAlign = "left";
+      if (pane.kind === "macd" && macdValues) {
+        const visible = {
+          line: macdValues.line.slice(view.start, view.end),
+          signal: macdValues.signal.slice(view.start, view.end),
+          histogram: macdValues.histogram.slice(view.start, view.end)
+        };
+        const minimum = Math.min(
+          0,
+          ...visible.line.filter(Number.isFinite),
+          ...visible.signal.filter(Number.isFinite),
+          ...visible.histogram.filter(Number.isFinite)
+        );
+        const maximum = Math.max(
+          0,
+          ...visible.line.filter(Number.isFinite),
+          ...visible.signal.filter(Number.isFinite),
+          ...visible.histogram.filter(Number.isFinite)
+        );
+        const range = maximum - minimum || 1;
+        const mapY = (value) =>
+          pane.top + 8 + ((maximum - value) / range) * (paneHeight - 16);
+        const zeroY = mapY(0);
+        context.strokeStyle = "rgba(232, 237, 239, 0.12)";
+        context.beginPath();
+        context.moveTo(plot.left, zeroY);
+        context.lineTo(plot.right, zeroY);
+        context.stroke();
+        visible.histogram.forEach((value, index) => {
+          if (!Number.isFinite(value)) return;
+          const x = plot.left + candleSpace * (index + 0.5);
+          const y = mapY(value);
+          context.fillStyle =
+            value >= 0
+              ? "rgba(100, 212, 172, 0.45)"
+              : "rgba(255, 105, 105, 0.45)";
+          context.fillRect(
+            x - 1,
+            Math.min(y, zeroY),
+            2,
+            Math.max(1, Math.abs(y - zeroY))
+          );
+        });
+        drawPanePath(visible.line, mapY, "#6eb5ff", 1.15);
+        drawPanePath(visible.signal, mapY, "#e8b464", 1);
+        context.fillStyle = "#72818b";
+        context.fillText("MACD", plot.left + 4, pane.top + 11);
+        context.textAlign = "right";
+        context.fillText(formatPrice(maximum), plot.right + 54, pane.top + 11);
+        context.fillText(formatPrice(minimum), plot.right + 54, pane.bottom - 4);
+      } else if (pane.kind === "kdj") {
+        const visible = kdjValues.slice(view.start, view.end);
+        const minValue = Math.min(
+          -10,
+          ...visible.flatMap((item) =>
+            item ? [item.k, item.d, item.j] : []
+          )
+        );
+        const maxValue = Math.max(
+          110,
+          ...visible.flatMap((item) =>
+            item ? [item.k, item.d, item.j] : []
+          )
+        );
+        const range = maxValue - minValue || 1;
+        const mapY = (value) =>
+          pane.top + 8 + ((maxValue - value) / range) * (paneHeight - 16);
+        [20, 80].forEach((level) => {
+          context.strokeStyle = "rgba(232, 237, 239, 0.1)";
+          context.setLineDash([3, 4]);
+          context.beginPath();
+          context.moveTo(plot.left, mapY(level));
+          context.lineTo(plot.right, mapY(level));
+          context.stroke();
+          context.setLineDash([]);
+          context.fillStyle = "#5e6871";
+          context.textAlign = "right";
+          context.fillText(String(level), plot.right + 54, mapY(level) + 3);
+        });
+        drawPanePath(
+          visible.map((item) => item?.k),
+          mapY,
+          "#6eb5ff",
+          1
+        );
+        drawPanePath(
+          visible.map((item) => item?.d),
+          mapY,
+          "#e8b464",
+          1
+        );
+        drawPanePath(
+          visible.map((item) => item?.j),
+          mapY,
+          "#d58cff",
+          1
+        );
+        context.fillStyle = "#72818b";
+        context.textAlign = "left";
+        context.fillText("KDJ  K / D / J", plot.left + 4, pane.top + 11);
+      }
+    });
   }
 
   function updateChartOhlc(candle) {
@@ -2134,18 +4483,17 @@
       el.stopLine.style.display = "none";
       return;
     }
-    const rect = el.priceChart.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const plotTop = rect.width < 600 ? 72 : 43;
-    const plotBottom = rect.height - 82;
+    const geometry = getMainChartGeometry();
+    if (!geometry) return;
+    const plotTop = geometry.layout.plot.top;
+    const plotBottom = geometry.layout.plot.bottom;
     const plotHeight = plotBottom - plotTop;
     const visibleCandles = getChartView().data;
     const rawMin = Math.min(...visibleCandles.map((item) => item.low));
     const rawMax = Math.max(...visibleCandles.map((item) => item.high));
-    const padding = (rawMax - rawMin) * 0.08 || rawMax * 0.004;
-    const minPrice = rawMin - padding;
-    const maxPrice = rawMax + padding;
-    const range = maxPrice - minPrice || 1;
+    const minPrice = geometry.minPrice;
+    const maxPrice = geometry.maxPrice;
+    const range = geometry.priceRange;
     const highY = plotTop + ((maxPrice - rawMax) / range) * plotHeight;
     const lowY = plotTop + ((maxPrice - rawMin) / range) * plotHeight;
     el.rangeHighLine.style.display = "block";
@@ -2174,6 +4522,7 @@
 
   function handleChartPointer(event) {
     if (!state.candles.length) return;
+    if (updateChartDrawingInteraction(event)) return;
     const rect = el.priceChart.getBoundingClientRect();
     const plotLeft = 10;
     const plotWidth = rect.width - 72;
@@ -2212,6 +4561,31 @@
 
   function handleChartPointerDown(event) {
     if (event.button !== 0 || !state.candles.length) return;
+    if (state.chartUi.tool !== "cursor" && beginChartDrawing(event)) return;
+    const hit = hitChartDrawing(event);
+    if (hit) {
+      state.chartUi.selectedDrawingId = hit.drawing.id;
+      state.chartUi.style = {
+        color: hit.drawing.color || DEFAULT_CHART_STYLE.color,
+        lineWidth: Number(hit.drawing.lineWidth) || DEFAULT_CHART_STYLE.lineWidth
+      };
+      pushChartUndo();
+      const point = chartPointFromEvent(event);
+      state.chartUi.interaction = {
+        mode: hit.handleIndex === null ? "move" : "handle",
+        pointerId: event.pointerId,
+        drawingId: hit.drawing.id,
+        handleIndex: hit.handleIndex,
+        startPoint: point,
+        originalAnchors: hit.drawing.anchors.map((anchor) => ({ ...anchor }))
+      };
+      el.priceChart.setPointerCapture?.(event.pointerId);
+      renderDrawingToolbar();
+      drawChart();
+      return;
+    }
+    state.chartUi.selectedDrawingId = null;
+    renderDrawingToolbar();
     const view = getChartView();
     if (view.count >= view.total) return;
     state.chartDrag = {
@@ -2229,6 +4603,10 @@
   }
 
   function handleChartPointerUp(event) {
+    if (finishChartDrawingInteraction(event)) {
+      updateChartZoomUI();
+      return;
+    }
     if (!state.chartDrag) return;
     try {
       el.priceChart.releasePointerCapture(event.pointerId);
@@ -2258,7 +4636,28 @@
   }
 
   function handleChartKeydown(event) {
-    if (event.key === "+" || event.key === "=") {
+    const commandKey = event.ctrlKey || event.metaKey;
+    if (commandKey && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redoChartDrawing();
+      else undoChartDrawing();
+    } else if (commandKey && event.key.toLowerCase() === "y") {
+      event.preventDefault();
+      redoChartDrawing();
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      if (state.chartUi.selectedDrawingId) {
+        event.preventDefault();
+        deleteSelectedChartDrawing();
+      }
+    } else if (event.key === "Escape") {
+      state.chartUi.draft = null;
+      state.chartUi.interaction = null;
+      state.chartUi.selectedDrawingId = null;
+      state.chartUi.tool = "cursor";
+      cancelChartTextDrawing();
+      renderDrawingToolbar();
+      drawChart();
+    } else if (event.key === "+" || event.key === "=") {
       event.preventDefault();
       zoomChart(0.8);
     } else if (event.key === "-" || event.key === "_") {
@@ -2271,7 +4670,7 @@
   }
 
   function clearChartPointer() {
-    if (state.chartDrag) return;
+    if (state.chartDrag || state.chartUi.interaction) return;
     state.hoverIndex = null;
     el.chartHoverData.classList.add("hidden");
     drawChart();
@@ -2282,12 +4681,25 @@
     state.selected = symbol;
     state.liveTest =
       state.liveTests[`${state.selected}:${state.interval}`] || null;
+    activateChartWorkspace();
+    state.depth.loadToken += 1;
+    state.depth.asks = [];
+    state.depth.bids = [];
+    state.depth.trades = [];
+    state.depth.provider = null;
+    state.depth.updatedAt = null;
+    state.depth.error = null;
     resetChartView();
     persistState();
     renderMarketHeader();
     renderWatchlist();
+    renderDepthPanel();
     setChartLoading(true);
-    await Promise.all([loadCandles(), refreshTickers()]);
+    await Promise.all([
+      loadCandles(),
+      refreshTickers(),
+      refreshMarketDepth()
+    ]);
   }
 
   function addWatchlistSymbol(symbol) {
@@ -2626,6 +5038,18 @@
             price: candles.at(-1)?.close,
             updatedAt: Date.now(),
             error: null
+          });
+          processOpeningSignal({
+            symbol,
+            interval: state.interval,
+            direction: snapshot.direction,
+            score: snapshot.score,
+            confidence: snapshot.confidence,
+            entry: snapshot.entry,
+            stop: snapshot.stop,
+            take: snapshot.take,
+            price: candles.at(-1)?.close,
+            candleTime: candles.at(-1)?.time
           });
         } catch (error) {
           if (runToken !== state.scan.runToken) return;
@@ -3516,19 +5940,20 @@
         state.liveTests[key] = session;
       }
     }
-    localStorage.setItem(
-      "axiom.liveStrategyTests.v2",
+    writeBusinessItem(
+      STORAGE_KEYS.liveTests,
       JSON.stringify(state.liveTests)
     );
     if (state.liveTest) {
-      localStorage.setItem(
+      writeBusinessItem(
         STORAGE_KEYS.liveTest,
         JSON.stringify(state.liveTest)
       );
     } else {
-      localStorage.removeItem(STORAGE_KEYS.liveTest);
+      removeBusinessItem(STORAGE_KEYS.liveTest);
     }
     broadcastSync("live");
+    window.AxiomCloud?.queueSave("live");
   }
 
   function liveSessionKey(session) {
@@ -4330,11 +6755,12 @@
           : []
       ).slice(0, 80);
     }
-    localStorage.setItem(
+    writeBusinessItem(
       STORAGE_KEYS.learning,
       JSON.stringify(state.learning)
     );
     broadcastSync("learning");
+    window.AxiomCloud?.queueSave("learning");
   }
 
   function sigmoid(value) {
@@ -5567,11 +7993,12 @@
   }
 
   function persistReviewTrades() {
-    localStorage.setItem(
+    writeBusinessItem(
       STORAGE_KEYS.reviewTrades,
       JSON.stringify(state.reviewTrades.slice(0, 500))
     );
     broadcastSync("review");
+    window.AxiomCloud?.queueSave("review");
   }
 
   function calculateReviewTrade(trade) {
@@ -5690,7 +8117,7 @@
       : "--";
     el.reviewTradeMeta.textContent = `${trades.length} / ${
       allTrades.length
-    } 笔记录 · 本地保存`;
+    } 笔记录 · 账户同步`;
     el.reviewChartSummary.textContent = trades.length
       ? `起始 ${formatCompact(state.settings.accountEquity)} U · 当前 ${formatCompact(
           equity
@@ -5878,7 +8305,7 @@
     persistReviewTrades();
     el.tradeDialog.close();
     renderReviewModule();
-    showToast("交易已保存到本地复盘日志");
+    showToast("交易已保存到研究账户");
   }
 
   function loadSampleReviewTrades() {
@@ -6224,14 +8651,137 @@
         updateChartLevels();
       });
     });
-    el.indicatorToggle.addEventListener("click", () => {
-      state.showIndicators = !state.showIndicators;
-      el.indicatorToggle.classList.toggle("active", state.showIndicators);
-      el.indicatorToggle.setAttribute(
-        "aria-pressed",
-        String(state.showIndicators)
-      );
+    document.querySelectorAll("[data-depth-view]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.depth.view = button.dataset.depthView === "trades"
+          ? "trades"
+          : "book";
+        renderDepthPanel();
+      });
+    });
+    el.depthPrecision?.addEventListener("change", () => {
+      state.depth.precision =
+        el.depthPrecision.value === "auto"
+          ? "auto"
+          : Number(el.depthPrecision.value);
+      renderDepthPanel();
+    });
+    document.querySelectorAll("[data-chart-tool]").forEach((button) => {
+      button.addEventListener("click", () => {
+        setChartTool(button.dataset.chartTool);
+      });
+    });
+    document.querySelectorAll("[data-chart-color]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.chartUi.style.color = button.dataset.chartColor;
+        const drawing = getChartWorkspace().drawings.find(
+          (item) => item.id === state.chartUi.selectedDrawingId
+        );
+        if (drawing) {
+          pushChartUndo();
+          drawing.color = state.chartUi.style.color;
+          drawing.updatedAt = Date.now();
+          persistChartWorkspace();
+          drawChart();
+        }
+        renderDrawingToolbar();
+      });
+    });
+    document.querySelectorAll("[data-chart-width]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.chartUi.style.lineWidth = Number(button.dataset.chartWidth);
+        const drawing = getChartWorkspace().drawings.find(
+          (item) => item.id === state.chartUi.selectedDrawingId
+        );
+        if (drawing) {
+          pushChartUndo();
+          drawing.lineWidth = state.chartUi.style.lineWidth;
+          drawing.updatedAt = Date.now();
+          persistChartWorkspace();
+          drawChart();
+        }
+        renderDrawingToolbar();
+      });
+    });
+    el.deleteChartDrawing?.addEventListener(
+      "click",
+      deleteSelectedChartDrawing
+    );
+    el.undoChartDrawing?.addEventListener("click", undoChartDrawing);
+    el.redoChartDrawing?.addEventListener("click", redoChartDrawing);
+    el.clearChartDrawings?.addEventListener("click", () => {
+      if (
+        getChartWorkspace().drawings.length &&
+        window.confirm("清空当前币种和周期的全部画图？")
+      ) {
+        clearAllChartDrawings();
+      }
+    });
+    el.indicatorManagerButton?.addEventListener("click", () => {
+      renderIndicatorSettings();
+      el.indicatorDialog.showModal();
+    });
+    el.closeIndicatorDialog?.addEventListener("click", () => {
+      el.indicatorDialog.close();
+    });
+    el.saveIndicatorSettings?.addEventListener("click", () => {
+      readIndicatorSettingsFromUI();
+      el.indicatorDialog.close();
+    });
+    el.resetIndicatorSettings?.addEventListener("click", () => {
+      getChartWorkspace().config = normalizeChartConfig();
+      persistChartWorkspace();
+      renderIndicatorSettings();
       drawChart();
+      updateChartLevels();
+    });
+    [
+      "chartEmaEnabled",
+      "chartEmaPeriod1",
+      "chartEmaPeriod2",
+      "chartEmaPeriod3",
+      "chartSarEnabled",
+      "chartSarStart",
+      "chartSarStep",
+      "chartSarMax",
+      "chartSrEnabled",
+      "chartSrPivot",
+      "chartSrCluster",
+      "chartSrMax",
+      "chartSuperEnabled",
+      "chartSuperPeriod",
+      "chartSuperMultiplier",
+      "chartDonchianEnabled",
+      "chartDonchianPeriod",
+      "chartMacdEnabled",
+      "chartMacdFast",
+      "chartMacdSlow",
+      "chartMacdSignal",
+      "chartKdjEnabled",
+      "chartKdjPeriod",
+      "chartKdjK",
+      "chartKdjD"
+    ].forEach((id) => {
+      el[id]?.addEventListener("change", readIndicatorSettingsFromUI);
+    });
+    el.saveChartText?.addEventListener("click", saveChartTextDrawing);
+    el.cancelChartText?.addEventListener("click", cancelChartTextDrawing);
+    el.chartTextInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveChartTextDrawing();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        cancelChartTextDrawing();
+      }
+    });
+    el.indicatorToggle.addEventListener("click", () => {
+      const config = getChartWorkspace().config;
+      config.ema.enabled = !config.ema.enabled;
+      persistChartWorkspace();
+      renderIndicatorSettings();
+      drawChart();
+      updateChartLevels();
     });
 
     document.querySelectorAll("[data-interval]").forEach((button) => {
@@ -6240,6 +8790,7 @@
         state.interval = button.dataset.interval;
         state.liveTest =
           state.liveTests[`${state.selected}:${state.interval}`] || null;
+        activateChartWorkspace();
         resetChartView();
         document.querySelectorAll("[data-interval]").forEach((item) => {
           item.classList.toggle("active", item === button);
@@ -6255,18 +8806,37 @@
     });
 
     el.refreshButton.addEventListener("click", async () => {
-      await refreshTickers({ manual: true });
-      await loadCandles({ silent: true });
+      await Promise.all([
+        refreshTickers({ manual: true }),
+        loadCandles({ silent: true }),
+        refreshMarketDepth({ manual: true })
+      ]);
     });
     el.retryChart.addEventListener("click", () => {
       loadCandles();
       refreshTickers();
+      refreshMarketDepth();
     });
     el.recalculateButton.addEventListener("click", () => {
       runStrategy();
       drawChart();
       showToast("已按最新K线重新评估策略");
     });
+    el.openingPushToggle?.addEventListener("click", toggleOpeningPush);
+    el.copyOpeningCommand?.addEventListener("click", async () => {
+      const command = state.openingSignals.current;
+      if (!command) return;
+      try {
+        await navigator.clipboard.writeText(command.text);
+        showToast("开仓指令已复制");
+      } catch {
+        showToast("复制失败，请手动选择指令文本", "error");
+      }
+    });
+    el.openingAlertClose?.addEventListener("click", () => {
+      el.openingAlert.hidden = true;
+    });
+    el.openingAlertOpen?.addEventListener("click", openOpeningCommandPanel);
 
     el.priceChart.addEventListener("pointerdown", handleChartPointerDown);
     el.priceChart.addEventListener("pointermove", handleChartPointer);
@@ -6276,7 +8846,11 @@
     el.priceChart.addEventListener("wheel", handleChartWheel, {
       passive: false
     });
-    el.priceChart.addEventListener("dblclick", resetChartView);
+    el.priceChart.addEventListener("dblclick", () => {
+      if (state.chartUi.tool === "cursor" && !state.chartUi.selectedDrawingId) {
+        resetChartView();
+      }
+    });
     el.priceChart.addEventListener("keydown", handleChartKeydown);
     el.chartZoomIn.addEventListener("click", () => zoomChart(0.8, 1));
     el.chartZoomOut.addEventListener("click", () => zoomChart(1.25, 1));
@@ -6356,7 +8930,7 @@
     });
     el.applySettings.addEventListener("click", () => {
       updateSettingsFromInputs();
-      showToast("当前风控参数已保存到本地");
+      showToast("当前风控参数已保存到研究账户");
     });
     el.protectionPreset.addEventListener("click", applyProtectionPreset);
 
@@ -6390,19 +8964,22 @@
     syncChannel?.addEventListener("message", (event) => {
       const scope = event.data?.scope;
       if (
-        ["preferences", "live", "learning", "review"].includes(scope)
+        event.data?.userId === window.AxiomAuth?.user?.id &&
+        ["preferences", "live", "learning", "review", "signals", "chart"].includes(scope)
       ) {
         applyExternalSync(scope);
       }
     });
     window.addEventListener("storage", (event) => {
       const scopeMap = {
-        [STORAGE_KEYS.watchlist]: "preferences",
-        [STORAGE_KEYS.selected]: "preferences",
-        [STORAGE_KEYS.settings]: "preferences",
-        "axiom.liveStrategyTests.v2": "live",
-        [STORAGE_KEYS.learning]: "learning",
-        [STORAGE_KEYS.reviewTrades]: "review"
+        [businessStorageKey(STORAGE_KEYS.watchlist)]: "preferences",
+        [businessStorageKey(STORAGE_KEYS.selected)]: "preferences",
+        [businessStorageKey(STORAGE_KEYS.settings)]: "preferences",
+        [businessStorageKey(STORAGE_KEYS.liveTests)]: "live",
+        [businessStorageKey(STORAGE_KEYS.learning)]: "learning",
+        [businessStorageKey(STORAGE_KEYS.reviewTrades)]: "review",
+        [businessStorageKey(STORAGE_KEYS.openingSignals)]: "signals",
+        [businessStorageKey(STORAGE_KEYS.chartWorkspaces)]: "chart"
       };
       const scope = scopeMap[event.key];
       if (scope) applyExternalSync(scope);
@@ -6454,6 +9031,11 @@
     renderLearningModel();
     renderWatchlist();
     renderMarketHeader();
+    renderOpeningCommand();
+    renderDepthPanel();
+    renderIndicatorSettings();
+    renderDrawingToolbar();
+    window.AxiomAuth?.revealApp();
 
     chartObserver = new ResizeObserver(() => {
       drawChart();
@@ -6461,13 +9043,26 @@
     });
     chartObserver.observe(el.chartStage);
 
-    await Promise.all([refreshTickers(), loadCandles()]);
+    await Promise.all([
+      refreshTickers(),
+      loadCandles(),
+      refreshMarketDepth()
+    ]);
     markDataSynced("应用已就绪");
 
     state.autoRefreshTimer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       refreshTickers();
     }, SYNC_INTERVALS.tickers);
+    window.setInterval(() => {
+      if (
+        document.visibilityState !== "visible" ||
+        state.view !== "terminal"
+      ) {
+        return;
+      }
+      refreshMarketDepth();
+    }, SYNC_INTERVALS.depth);
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       loadCandles({ silent: true });
@@ -6485,5 +9080,23 @@
     updateMobileSyncStatus();
   }
 
-  initialize();
+  async function bootstrap() {
+    try {
+      const auth = await window.AxiomAuth.ready;
+      await window.AxiomCloud.prepare(auth);
+      hydrateStateFromStorage();
+      window.AxiomCloud.setChangeHandler(applyCloudSync);
+      window.AxiomCloud.setErrorHandler((message) => {
+        showToast(message, "error");
+        updateMobileSyncStatus();
+      });
+      await initialize();
+    } catch (error) {
+      window.AxiomAuth?.showBootstrapError(
+        error?.message || "账户数据载入失败，请检查网络后重试。"
+      );
+    }
+  }
+
+  bootstrap();
 })();

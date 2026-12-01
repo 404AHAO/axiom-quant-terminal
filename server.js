@@ -500,6 +500,225 @@ async function getCandles(symbol, interval, limit) {
   return result;
 }
 
+function normalizeBookSide(rows) {
+  let total = 0;
+  return (rows || []).map((row) => {
+    const price = Number(row[0]);
+    const size = Number(row[1]);
+    total += size;
+    return { price, size, total };
+  });
+}
+
+async function getBinanceOrderBook(symbol, limit) {
+  const query = new URLSearchParams({
+    symbol,
+    limit: String(limit)
+  });
+  const raw = await requestJson(`${BINANCE}/fapi/v1/depth?${query}`);
+  return {
+    asks: normalizeBookSide(raw.asks),
+    bids: normalizeBookSide(raw.bids)
+  };
+}
+
+async function getOkxOrderBook(symbol, limit) {
+  const query = new URLSearchParams({
+    instId: okxSwapSymbol(symbol),
+    sz: String(limit)
+  });
+  const raw = await requestJson(`${OKX}/api/v5/market/books?${query}`);
+  const row = raw.data?.[0];
+  if (!row) throw new Error("盘口暂无数据");
+  return {
+    asks: normalizeBookSide(row.asks),
+    bids: normalizeBookSide(row.bids)
+  };
+}
+
+async function getBybitOrderBook(symbol, limit) {
+  const query = new URLSearchParams({
+    category: "linear",
+    symbol,
+    limit: String(limit)
+  });
+  const raw = await requestJson(`${BYBIT}/v5/market/orderbook?${query}`);
+  return {
+    asks: normalizeBookSide(raw.result?.a),
+    bids: normalizeBookSide(raw.result?.b)
+  };
+}
+
+async function getBinanceSpotOrderBook(symbol, limit) {
+  const query = new URLSearchParams({
+    symbol,
+    limit: String(limit)
+  });
+  const raw = await requestJson(`${BINANCE_SPOT}/api/v3/depth?${query}`);
+  return {
+    asks: normalizeBookSide(raw.asks),
+    bids: normalizeBookSide(raw.bids)
+  };
+}
+
+async function getOrderBookFromSource(source, symbol, limit) {
+  if (source === "Binance Futures") {
+    return getBinanceOrderBook(symbol, limit);
+  }
+  if (source === "OKX Swap") return getOkxOrderBook(symbol, limit);
+  if (source === "Bybit Futures") return getBybitOrderBook(symbol, limit);
+  return getBinanceSpotOrderBook(symbol, limit);
+}
+
+async function getOrderBook(symbol, limit) {
+  const safeSymbol = normalizeSymbol(symbol);
+  const safeLimit = Math.min(Math.max(Number(limit) || 20, 5), 50);
+  const cacheKey = `orderbook:${safeSymbol}:${safeLimit}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const trySource = async (source) => {
+    try {
+      const book = await getOrderBookFromSource(source, safeSymbol, safeLimit);
+      if (!book.asks.length || !book.bids.length) {
+        throw new Error("盘口数据不完整");
+      }
+      markSourceSuccess(source);
+      return { provider: source, ...book };
+    } catch (error) {
+      markSourceFailure(source, error);
+      throw new Error(`${source}: ${error.message}`);
+    }
+  };
+
+  let winner;
+  try {
+    winner = await Promise.any(marketSources().map(trySource));
+  } catch (error) {
+    const reasons = (error.errors || [])
+      .map((item) => item.message)
+      .slice(-3)
+      .join("；");
+    throw new Error(`所有盘口线路均不可用：${reasons || error.message}`);
+  }
+  const result = {
+    symbol: safeSymbol,
+    provider: winner.provider,
+    asks: winner.asks.slice(0, safeLimit),
+    bids: winner.bids.slice(0, safeLimit),
+    updatedAt: Date.now()
+  };
+  setCached(cacheKey, result, 2500);
+  return result;
+}
+
+async function getBinanceTrades(symbol, limit) {
+  const query = new URLSearchParams({
+    symbol,
+    limit: String(limit)
+  });
+  const rows = await requestJson(`${BINANCE}/fapi/v1/trades?${query}`);
+  return rows.map((row) => ({
+    id: String(row.id),
+    time: Number(row.time),
+    price: Number(row.price),
+    size: Number(row.qty),
+    side: row.isBuyerMaker ? "sell" : "buy"
+  }));
+}
+
+async function getOkxTrades(symbol, limit) {
+  const query = new URLSearchParams({
+    instId: okxSwapSymbol(symbol),
+    limit: String(limit)
+  });
+  const raw = await requestJson(`${OKX}/api/v5/market/trades?${query}`);
+  return (raw.data || []).map((row) => ({
+    id: String(row.tradeId),
+    time: Number(row.ts),
+    price: Number(row.px),
+    size: Number(row.sz),
+    side: row.side === "buy" ? "buy" : "sell"
+  }));
+}
+
+async function getBybitTrades(symbol, limit) {
+  const query = new URLSearchParams({
+    category: "linear",
+    symbol,
+    limit: String(limit)
+  });
+  const raw = await requestJson(`${BYBIT}/v5/market/recent-trade?${query}`);
+  return (raw.result?.list || []).map((row) => ({
+    id: String(row.execId),
+    time: Number(row.time),
+    price: Number(row.price),
+    size: Number(row.size),
+    side: row.side === "Buy" ? "buy" : "sell"
+  }));
+}
+
+async function getBinanceSpotTrades(symbol, limit) {
+  const query = new URLSearchParams({
+    symbol,
+    limit: String(limit)
+  });
+  const rows = await requestJson(`${BINANCE_SPOT}/api/v3/trades?${query}`);
+  return rows.map((row) => ({
+    id: String(row.id),
+    time: Number(row.time),
+    price: Number(row.price),
+    size: Number(row.qty),
+    side: row.isBuyerMaker ? "sell" : "buy"
+  }));
+}
+
+async function getTradesFromSource(source, symbol, limit) {
+  if (source === "Binance Futures") return getBinanceTrades(symbol, limit);
+  if (source === "OKX Swap") return getOkxTrades(symbol, limit);
+  if (source === "Bybit Futures") return getBybitTrades(symbol, limit);
+  return getBinanceSpotTrades(symbol, limit);
+}
+
+async function getRecentTrades(symbol, limit) {
+  const safeSymbol = normalizeSymbol(symbol);
+  const safeLimit = Math.min(Math.max(Number(limit) || 30, 5), 60);
+  const cacheKey = `trades:${safeSymbol}:${safeLimit}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const trySource = async (source) => {
+    try {
+      const trades = await getTradesFromSource(source, safeSymbol, safeLimit);
+      if (!trades.length) throw new Error("成交数据为空");
+      markSourceSuccess(source);
+      return { provider: source, trades };
+    } catch (error) {
+      markSourceFailure(source, error);
+      throw new Error(`${source}: ${error.message}`);
+    }
+  };
+
+  let winner;
+  try {
+    winner = await Promise.any(marketSources().map(trySource));
+  } catch (error) {
+    const reasons = (error.errors || [])
+      .map((item) => item.message)
+      .slice(-3)
+      .join("；");
+    throw new Error(`所有成交线路均不可用：${reasons || error.message}`);
+  }
+  const result = {
+    symbol: safeSymbol,
+    provider: winner.provider,
+    trades: winner.trades.slice(0, safeLimit),
+    updatedAt: Date.now()
+  };
+  setCached(cacheKey, result, 2500);
+  return result;
+}
+
 async function getInstruments() {
   const cached = getCached("instruments");
   if (cached) return cached;
@@ -583,6 +802,22 @@ async function handleApi(requestUrl, response) {
         requestUrl.searchParams.get("limit")
       );
       return sendJson(response, 200, { ok: true, ...candles });
+    }
+
+    if (requestUrl.pathname === "/api/orderbook") {
+      const orderBook = await getOrderBook(
+        requestUrl.searchParams.get("symbol"),
+        requestUrl.searchParams.get("limit")
+      );
+      return sendJson(response, 200, { ok: true, ...orderBook });
+    }
+
+    if (requestUrl.pathname === "/api/trades") {
+      const trades = await getRecentTrades(
+        requestUrl.searchParams.get("symbol"),
+        requestUrl.searchParams.get("limit")
+      );
+      return sendJson(response, 200, { ok: true, ...trades });
     }
 
     if (requestUrl.pathname === "/api/instruments") {
