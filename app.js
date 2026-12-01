@@ -962,7 +962,7 @@
           result.provider?.includes("直连") ||
           result.tickers?.some?.((item) => item.transport === "browser")
         ) {
-          setSourceStatus(`${result.provider || "浏览器直连"} · 直连`, "ok");
+          setSourceStatus(result.provider || "浏览器直连", "ok");
         }
         return result;
       } catch (error) {
@@ -991,7 +991,7 @@
     try {
       const result = await Promise.any([serverRequest, directRequest]);
       if (result.provider?.includes("直连") || result.tickers?.some?.((item) => item.transport === "browser")) {
-        setSourceStatus(`${result.provider || "浏览器直连"} · 直连`, "ok");
+        setSourceStatus(result.provider || "浏览器直连", "ok");
       }
       return result;
     } catch (error) {
