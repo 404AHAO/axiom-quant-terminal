@@ -1,0 +1,1724 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Axiom 加密合约量化研究终端：实时行情、自选管理、技术面策略与全仓杠杆风险测算。"
+    />
+    <meta name="theme-color" content="#111416" />
+    <title>Axiom · 加密量化终端</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="ambient-grid" aria-hidden="true"></div>
+
+    <div class="app-shell" id="app">
+      <header class="app-header">
+        <a class="brand" href="/" aria-label="Axiom 量化终端首页">
+          <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M5 25.5 15.4 6l5.1 10.2L25.4 7l5.6 18.5" />
+            <path d="M9.2 20h17.6" />
+            <circle cx="15.4" cy="6" r="2.2" />
+          </svg>
+          <span class="brand-copy">
+            <strong>AXIOM</strong>
+            <small>量化策略台</small>
+          </span>
+        </a>
+
+        <nav class="primary-nav" aria-label="主导航">
+          <button
+            class="nav-item active"
+            id="terminalNav"
+            type="button"
+            data-view="terminal"
+          >
+            行情终端
+          </button>
+          <button
+            class="nav-item"
+            id="researchNav"
+            type="button"
+            data-view="research"
+          >
+            策略研究
+          </button>
+          <button
+            class="nav-item"
+            id="reviewNav"
+            type="button"
+            data-view="review"
+          >
+            交易复盘
+          </button>
+        </nav>
+
+        <div class="header-actions">
+          <div class="source-status" id="sourceStatus">
+            <span class="status-dot loading" aria-hidden="true"></span>
+            <span id="sourceLabel">正在连接行情</span>
+          </div>
+          <time class="header-clock" id="headerClock" aria-label="北京时间">
+            --:--:--
+          </time>
+          <button
+            class="icon-button refresh-button"
+            id="refreshButton"
+            type="button"
+            aria-label="刷新行情"
+            title="刷新行情"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 7v5h-5M4 17v-5h5" />
+              <path d="M6.1 8.5A7 7 0 0 1 18.7 7L20 12M4 12l1.3 5A7 7 0 0 0 18 15.5" />
+            </svg>
+          </button>
+          <button class="avatar-button" type="button" aria-label="研究账户">
+            Q
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace" id="workspace">
+        <aside class="watch-panel" aria-label="自选合约">
+          <div class="panel-heading watch-heading">
+            <div>
+              <span class="section-kicker">自选市场</span>
+              <h2>合约观察</h2>
+            </div>
+            <button
+              class="icon-button add-coin-button"
+              id="openAddCoin"
+              type="button"
+              aria-label="添加交易对"
+              title="添加交易对"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </div>
+
+          <label class="watch-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <input
+              id="watchSearch"
+              type="search"
+              placeholder="筛选自选"
+              autocomplete="off"
+            />
+            <kbd>/</kbd>
+          </label>
+
+          <div class="watch-list" id="watchList" aria-live="polite">
+            <div class="watch-skeleton"></div>
+            <div class="watch-skeleton"></div>
+            <div class="watch-skeleton"></div>
+            <div class="watch-skeleton"></div>
+          </div>
+
+          <button class="add-market-card" id="addMarketCard" type="button">
+            <span class="add-market-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </span>
+            <span>
+              <strong>添加交易对</strong>
+              <small>搜索 Binance 永续合约</small>
+            </span>
+          </button>
+
+          <div class="watch-footnote">
+            <span id="watchCount">0 个合约</span>
+            <button id="restoreDefaults" type="button">恢复默认</button>
+          </div>
+        </aside>
+
+        <main class="market-main" id="marketMain">
+          <section class="market-overview" aria-labelledby="marketTitle">
+            <div class="market-identity">
+              <div class="asset-avatar" id="assetAvatar">B</div>
+              <div>
+                <div class="market-symbol-row">
+                  <h1 id="marketTitle">BTCUSDT</h1>
+                  <span class="contract-badge">永续</span>
+                  <button
+                    class="star-button active"
+                    id="starButton"
+                    type="button"
+                    aria-label="取消自选"
+                    title="取消自选"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m12 3 2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.9L12 3Z" />
+                    </svg>
+                  </button>
+                </div>
+                <p id="marketSubtitle">Binance USDT 本位永续合约</p>
+              </div>
+            </div>
+
+            <div class="market-price-block">
+              <div class="market-price" id="marketPrice">--</div>
+              <div class="market-change neutral" id="marketChange">--</div>
+            </div>
+
+            <dl class="market-stats">
+              <div>
+                <dt>24h 高</dt>
+                <dd id="marketHigh">--</dd>
+              </div>
+              <div>
+                <dt>24h 低</dt>
+                <dd id="marketLow">--</dd>
+              </div>
+              <div>
+                <dt>24h 成交额</dt>
+                <dd id="marketVolume">--</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="chart-panel" aria-labelledby="chartTitle">
+            <div class="chart-toolbar">
+              <div>
+                <h2 id="chartTitle">价格结构</h2>
+                <span id="chartMeta">等待行情数据</span>
+              </div>
+              <div class="chart-controls">
+                <div class="chart-mode-group" aria-label="图表类型">
+                  <button
+                    type="button"
+                    data-chart-mode="candles"
+                    class="active"
+                    aria-label="K线图"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M7 4v4M7 16v4M4 8h6v8H4V8ZM17 3v5M17 15v6M14 8h6v7h-6V8Z" />
+                    </svg>
+                    K线
+                  </button>
+                  <button type="button" data-chart-mode="line" aria-label="分时图">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m3 17 5-6 4 2 4-7 5 4" />
+                    </svg>
+                    分时
+                  </button>
+                </div>
+                <button
+                  class="indicator-toggle active"
+                  id="indicatorToggle"
+                  type="button"
+                  aria-pressed="true"
+                  title="显示或隐藏均线"
+                >
+                  MA
+                </button>
+                <div class="timeframe-group" aria-label="K线周期">
+                  <button type="button" data-interval="5m">5分</button>
+                  <button type="button" data-interval="15m" class="active">
+                    15分
+                  </button>
+                  <button type="button" data-interval="1h">1时</button>
+                  <button type="button" data-interval="4h">4时</button>
+                  <button type="button" data-interval="1d">日</button>
+                  <button type="button" data-interval="1w">周</button>
+                  <button type="button" data-interval="1M">月</button>
+                </div>
+                <div class="chart-zoom-group" aria-label="K线缩放">
+                  <button
+                    type="button"
+                    id="chartZoomOut"
+                    aria-label="缩小K线"
+                    title="缩小K线"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M5 12h14" />
+                    </svg>
+                  </button>
+                  <span id="chartZoomLabel" title="当前可见K线数量">全览</span>
+                  <button
+                    type="button"
+                    id="chartZoomIn"
+                    aria-label="放大K线"
+                    title="放大K线"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  </button>
+                  <button
+                    class="zoom-reset"
+                    type="button"
+                    id="chartZoomReset"
+                    aria-label="恢复K线全览"
+                    title="恢复全览"
+                  >
+                    全览
+                  </button>
+                </div>
+                <button
+                  class="icon-button compact"
+                  id="chartFullscreen"
+                  type="button"
+                  aria-label="放大图表"
+                  title="放大图表"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="chart-stage" id="chartStage">
+              <div class="chart-ohlc-bar" id="chartOhlcBar" aria-live="polite">
+                <span class="ohlc-time">时间 <b id="ohlcTime">--</b></span>
+                <span>开盘 <b id="ohlcOpen">--</b></span>
+                <span>最高 <b id="ohlcHigh">--</b></span>
+                <span>最低 <b id="ohlcLow">--</b></span>
+                <span>收盘 <b id="ohlcClose">--</b></span>
+                <span>涨跌额 <b id="ohlcChangeAmount">--</b></span>
+                <span>涨跌幅 <b id="ohlcChange">--</b></span>
+                <span>成交量 <b id="ohlcVolume">--</b></span>
+                <span>成交额 <b id="ohlcQuoteVolume">--</b></span>
+              </div>
+              <canvas
+                id="priceChart"
+                role="img"
+                tabindex="0"
+                aria-label="可缩放和平移的K线、成交量和均线图"
+              ></canvas>
+              <div class="chart-loading" id="chartLoading">
+                <span></span><span></span><span></span>
+                <p>载入市场结构</p>
+              </div>
+              <div class="chart-error hidden" id="chartError">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v6M12 17h.01" />
+                </svg>
+                <strong>暂时无法获取K线</strong>
+                <p id="chartErrorText">请检查网络后重试。</p>
+                <button id="retryChart" type="button">重新连接</button>
+              </div>
+              <div class="chart-hover-data hidden" id="chartHoverData"></div>
+              <div class="chart-levels" id="chartLevels" aria-hidden="true">
+                <div class="level-line range-high" id="rangeHighLine">
+                  <span>高 <b id="rangeHighPrice">--</b></span>
+                </div>
+                <div class="level-line range-low" id="rangeLowLine">
+                  <span>低 <b id="rangeLowPrice">--</b></span>
+                </div>
+                <div class="level-line take" id="takeLine">
+                  <span>止盈</span>
+                </div>
+                <div class="level-line stop" id="stopLine">
+                  <span>止损</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="chart-legend" aria-label="图表图例">
+              <span><i class="legend-line fast"></i>EMA 9</span>
+              <span><i class="legend-line slow"></i>EMA 21</span>
+              <span><i class="legend-bar"></i>成交量</span>
+              <span class="chart-range-readout">
+                区间高 <b id="rangeHighText">--</b>
+                <i></i>
+                低 <b id="rangeLowText">--</b>
+              </span>
+              <span class="chart-gesture-hint">
+                滚轮缩放 · 拖拽平移 · 双击复位
+              </span>
+              <span class="chart-lag" id="chartLag">数据间隔 --</span>
+            </div>
+          </section>
+
+          <section class="analysis-grid">
+            <article class="strategy-panel">
+              <div class="panel-heading strategy-heading">
+                <div>
+                  <span class="section-kicker">策略引擎</span>
+                  <h2>当前交易假设</h2>
+                </div>
+                <button
+                  class="quiet-button"
+                  id="recalculateButton"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 7v5h-5M4 17v-5h5" />
+                    <path d="M6.1 8.5A7 7 0 0 1 18.7 7L20 12M4 12l1.3 5A7 7 0 0 0 18 15.5" />
+                  </svg>
+                  重新评估
+                </button>
+              </div>
+
+              <div class="signal-summary">
+                <div class="signal-emblem wait" id="signalEmblem">
+                  <svg viewBox="0 0 32 32" aria-hidden="true">
+                    <path d="M16 6v20M6 16h20" />
+                  </svg>
+                </div>
+                <div class="signal-copy">
+                  <div class="signal-label">
+                    <span id="signalDirection">等待确认</span>
+                    <span class="confidence" id="signalConfidence">-- 置信度</span>
+                  </div>
+                  <p id="strategyThesis">
+                    正在读取多周期价格结构，策略将在数据载入后生成。
+                  </p>
+                </div>
+                <div class="score-ring" id="scoreRing">
+                  <svg viewBox="0 0 84 84" aria-hidden="true">
+                    <circle class="score-track" cx="42" cy="42" r="34"></circle>
+                    <circle
+                      class="score-value"
+                      id="scoreArc"
+                      cx="42"
+                      cy="42"
+                      r="34"
+                    ></circle>
+                  </svg>
+                  <strong id="strategyScore">--</strong>
+                  <small>信号分</small>
+                </div>
+              </div>
+
+              <div class="strategy-levels">
+                <div>
+                  <span>参考入场</span>
+                  <strong id="entryPrice">--</strong>
+                  <small id="entryHint">等待计算</small>
+                </div>
+                <div>
+                  <span>结构止损</span>
+                  <strong class="stop-text" id="strategyStop">--</strong>
+                  <small id="strategyStopHint">ATR 风控</small>
+                </div>
+                <div>
+                  <span>结构目标</span>
+                  <strong class="take-text" id="strategyTake">--</strong>
+                  <small id="strategyTakeHint">盈亏比 --</small>
+                </div>
+              </div>
+
+              <div class="evidence-list" id="evidenceList">
+                <div class="evidence-row">
+                  <span class="evidence-icon muted"></span>
+                  <span>等待指标计算</span>
+                  <b>--</b>
+                </div>
+                <div class="evidence-row">
+                  <span class="evidence-icon muted"></span>
+                  <span>等待量价确认</span>
+                  <b>--</b>
+                </div>
+              </div>
+            </article>
+
+            <article class="indicator-panel">
+              <div class="panel-heading">
+                <div>
+                  <span class="section-kicker">市场脉搏</span>
+                  <h2>技术指标</h2>
+                </div>
+                <span class="live-tag">
+                  <i></i>
+                  LIVE
+                </span>
+              </div>
+              <div class="indicator-stack">
+                <div class="indicator-row">
+                  <div class="indicator-name">
+                    <span>RSI 14</span>
+                    <small>相对强弱</small>
+                  </div>
+                  <div class="indicator-readout">
+                    <strong id="rsiValue">--</strong>
+                    <span id="rsiLabel">计算中</span>
+                  </div>
+                  <div class="mini-meter">
+                    <i id="rsiMarker"></i>
+                  </div>
+                </div>
+                <div class="indicator-row">
+                  <div class="indicator-name">
+                    <span>ATR 14</span>
+                    <small>真实波幅</small>
+                  </div>
+                  <div class="indicator-readout">
+                    <strong id="atrValue">--</strong>
+                    <span id="atrLabel">波动</span>
+                  </div>
+                  <div class="mini-meter warm">
+                    <i id="atrMarker"></i>
+                  </div>
+                </div>
+                <div class="indicator-row">
+                  <div class="indicator-name">
+                    <span>MACD</span>
+                    <small>动能变化</small>
+                  </div>
+                  <div class="indicator-readout">
+                    <strong id="macdValue">--</strong>
+                    <span id="macdLabel">柱体</span>
+                  </div>
+                  <div class="mini-meter blue">
+                    <i id="macdMarker"></i>
+                  </div>
+                </div>
+              </div>
+              <div class="indicator-note">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" />
+                </svg>
+                <p id="indicatorNote">
+                  指标只描述当前结构，不替代表略过滤与仓位控制。
+                </p>
+              </div>
+            </article>
+          </section>
+
+          <section class="market-scan-panel" aria-labelledby="marketScanTitle">
+            <div class="module-card-heading">
+              <div>
+                <span class="section-kicker">全自选并行分析</span>
+                <h2 id="marketScanTitle">多币种交易引擎信号</h2>
+              </div>
+              <div class="module-card-actions">
+                <span class="module-data-meta" id="marketScanMeta">
+                  等待扫描
+                </span>
+                <button class="quiet-button" id="marketScanRefresh" type="button">
+                  刷新扫描
+                </button>
+              </div>
+            </div>
+            <div class="market-scan-table-wrap">
+              <table class="market-scan-table">
+                <thead>
+                  <tr>
+                    <th>合约</th>
+                    <th>方向</th>
+                    <th>信号分</th>
+                    <th>置信度</th>
+                    <th>参考入场</th>
+                    <th>动态止损</th>
+                    <th>结构目标</th>
+                    <th>更新时间</th>
+                  </tr>
+                </thead>
+                <tbody id="marketScanRows">
+                  <tr class="table-empty-row">
+                    <td colspan="8">等待自选币扫描</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+
+        <main
+          class="research-main hidden"
+          id="researchMain"
+          aria-labelledby="researchPageTitle"
+        >
+          <header class="module-header">
+            <div class="module-title-block">
+              <span class="section-kicker">策略研究</span>
+              <div class="module-title-row">
+                <h1 id="researchPageTitle">EMA 趋势跟随</h1>
+                <span class="module-symbol" id="researchSymbolBadge">--</span>
+              </div>
+              <p id="researchPageDescription">
+                在历史 K 线上验证进场、ATR 风控与手续费影响。结果为研究样本，不包含滑点和资金费率。
+              </p>
+            </div>
+            <div class="module-actions">
+              <span class="module-data-meta" id="researchDataMeta">
+                等待K线
+              </span>
+              <button class="primary-action" id="runResearchButton" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m8 5 11 7-11 7V5Z" />
+                </svg>
+                运行回测
+              </button>
+            </div>
+          </header>
+
+          <div class="research-view-tabs" aria-label="策略研究模式">
+            <button
+              type="button"
+              class="active"
+              data-research-panel="backtest"
+            >
+              历史回测
+            </button>
+            <button type="button" data-research-panel="live">
+              实时验证
+              <span class="research-live-pulse"></span>
+            </button>
+            <button type="button" data-research-panel="learning">
+              自适应学习
+            </button>
+          </div>
+
+          <div class="research-workspace" id="backtestResearchPanel">
+            <aside class="research-config" aria-label="策略回测参数">
+              <div class="module-card-heading">
+                <div>
+                  <span class="section-kicker">模型输入</span>
+                  <h2>回测参数</h2>
+                </div>
+                <button class="text-action" id="syncResearchRisk" type="button">
+                  同步风控
+                </button>
+              </div>
+
+              <label class="research-field">
+                <span>策略模型</span>
+                <select id="researchStrategy">
+                  <option value="ema">EMA 趋势跟随</option>
+                  <option value="breakout">区间通道突破</option>
+                </select>
+              </label>
+
+              <div class="research-field-grid">
+                <label class="research-field">
+                  <span>快速 EMA</span>
+                  <input id="researchFastEma" type="number" min="3" max="100" value="9" />
+                </label>
+                <label class="research-field">
+                  <span>慢速 EMA</span>
+                  <input id="researchSlowEma" type="number" min="5" max="200" value="21" />
+                </label>
+              </div>
+
+              <div class="research-field-grid">
+                <label class="research-field">
+                  <span>ATR 止损倍数</span>
+                  <input id="researchAtrStop" type="number" min="0.3" max="8" step="0.1" value="1.5" />
+                </label>
+                <label class="research-field">
+                  <span>止盈盈亏比</span>
+                  <input id="researchRewardRatio" type="number" min="0.5" max="8" step="0.1" value="1.8" />
+                </label>
+              </div>
+
+              <label class="research-field">
+                <span>通道周期 <small>用于突破模型</small></span>
+                <input id="researchLookback" type="number" min="5" max="120" value="20" />
+              </label>
+
+              <label class="research-field">
+                <span>方向模式</span>
+                <select id="researchDirectionMode">
+                  <option value="long-short">多空双向</option>
+                  <option value="long-only">仅做多</option>
+                </select>
+              </label>
+
+              <div class="research-field-grid">
+                <label class="research-field">
+                  <span>单笔保证金</span>
+                  <input id="researchMargin" type="number" min="10" max="100000" value="30" />
+                </label>
+                <label class="research-field">
+                  <span>杠杆</span>
+                  <input id="researchLeverage" type="number" min="1" max="500" value="200" />
+                </label>
+              </div>
+
+              <div class="research-field-grid">
+                <label class="research-field">
+                  <span>账户起始资金</span>
+                  <input id="researchEquity" type="number" min="10" max="10000000" value="300" />
+                </label>
+                <label class="research-field">
+                  <span>单边手续费</span>
+                  <span class="suffix-input">
+                    <input id="researchFeeBps" type="number" min="0" max="100" step="0.5" value="5" />
+                    <small>bps</small>
+                  </span>
+                </label>
+              </div>
+
+              <div class="research-model-note" id="researchModelNote">
+                EMA 金叉/死叉触发方向，ATR 决定结构止损，达到设定盈亏比后止盈。
+              </div>
+
+              <div class="research-risk-warning">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3 2.8 19h18.4L12 3Z" />
+                  <path d="M12 9v4.5M12 17h.01" />
+                </svg>
+                <p>
+                  回测按固定单笔保证金计算，不自动复利。高杠杆下手续费和连续亏损会显著放大。
+                </p>
+              </div>
+            </aside>
+
+            <section class="research-content">
+              <div class="research-metrics">
+                <article>
+                  <span>样本净收益</span>
+                  <strong id="researchNetReturn">--</strong>
+                  <small id="researchNetPnl">等待运行</small>
+                </article>
+                <article>
+                  <span>最大回撤</span>
+                  <strong id="researchMaxDrawdown">--</strong>
+                  <small>按账户权益</small>
+                </article>
+                <article>
+                  <span>胜率</span>
+                  <strong id="researchWinRate">--</strong>
+                  <small id="researchWinLoss">--</small>
+                </article>
+                <article>
+                  <span>盈亏因子</span>
+                  <strong id="researchProfitFactor">--</strong>
+                  <small>总盈利 / 总亏损</small>
+                </article>
+                <article>
+                  <span>交易次数</span>
+                  <strong id="researchTradeCount">--</strong>
+                  <small id="researchAverageTrade">平均每笔 --</small>
+                </article>
+              </div>
+
+              <article class="research-equity-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">账户权益</span>
+                    <h2>资金曲线</h2>
+                  </div>
+                  <span class="module-data-meta" id="researchPeriod">--</span>
+                </div>
+                <div class="research-chart-stage">
+                  <canvas
+                    id="researchEquityChart"
+                    role="img"
+                    aria-label="策略回测账户资金曲线"
+                  ></canvas>
+                  <div class="module-empty" id="researchEmpty">
+                    <strong>尚未运行回测</strong>
+                    <p>选择参数后运行，使用当前币种与周期生成样本结果。</p>
+                  </div>
+                </div>
+                <div class="research-chart-foot">
+                  <span><i class="research-legend-line equity"></i>账户权益</span>
+                  <span><i class="research-legend-line drawdown"></i>回撤</span>
+                  <span id="researchChartSummary">初始权益 --</span>
+                </div>
+              </article>
+
+              <article class="research-trades-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">成交样本</span>
+                    <h2>回测交易记录</h2>
+                  </div>
+                  <span class="module-data-meta" id="researchTradeMeta">--</span>
+                </div>
+                <div class="research-table-wrap">
+                  <table class="research-table">
+                    <thead>
+                      <tr>
+                        <th>方向</th>
+                        <th>入场时间</th>
+                        <th>入场价</th>
+                        <th>出场时间</th>
+                        <th>出场价</th>
+                        <th>退出原因</th>
+                        <th>盈亏</th>
+                      </tr>
+                    </thead>
+                    <tbody id="researchTradeRows">
+                      <tr class="table-empty-row">
+                        <td colspan="7">运行回测后显示交易样本</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            </section>
+          </div>
+
+          <section class="live-research-panel hidden" id="liveResearchPanel">
+            <article class="live-fleet-card">
+              <div class="module-card-heading live-fleet-heading">
+                <div>
+                  <span class="section-kicker">多币种监控台</span>
+                  <h2>实时验证线路</h2>
+                  <p>每个币种独立记录权益、持仓、复利评估与学习模型，最多 3 路行情同时刷新。</p>
+                </div>
+                <div class="live-fleet-actions">
+                  <span class="module-data-meta" id="liveFleetMeta">--</span>
+                  <button class="quiet-button" id="refreshAllLiveTestsButton" type="button">
+                    刷新全部
+                  </button>
+                  <button class="quiet-button" id="pauseAllLiveTestsButton" type="button">
+                    暂停全部
+                  </button>
+                  <button class="primary-action" id="startAllLiveTestsButton" type="button">
+                    绑定并启动全部
+                  </button>
+                </div>
+              </div>
+              <div class="live-fleet-metrics">
+                <article>
+                  <span>监控线路</span>
+                  <strong id="liveFleetTotal">0</strong>
+                  <small>独立币种 · 周期会话</small>
+                </article>
+                <article>
+                  <span>运行中</span>
+                  <strong id="liveFleetActive">0</strong>
+                  <small>后台自动轮询</small>
+                </article>
+                <article>
+                  <span>当前持仓</span>
+                  <strong id="liveFleetPositions">0</strong>
+                  <small>纸面仓位并行监控</small>
+                </article>
+                <article>
+                  <span>累计交易</span>
+                  <strong id="liveFleetTrades">0</strong>
+                  <small>所有线路完成交易</small>
+                </article>
+              </div>
+              <div class="live-fleet-toolbar">
+                <div class="live-session-filters" aria-label="实时线路分类">
+                  <button class="active" type="button" data-live-session-filter="all">全部</button>
+                  <button type="button" data-live-session-filter="position">持仓中</button>
+                  <button type="button" data-live-session-filter="waiting">等待信号</button>
+                  <button type="button" data-live-session-filter="paused">已暂停</button>
+                </div>
+                <span id="liveFleetRefreshMeta">等待首次同步</span>
+              </div>
+              <div class="live-session-list" id="liveSessionList">
+                <div class="live-session-empty">
+                  <strong>尚未建立多币种监控</strong>
+                  <span>绑定并启动全部后，每个自选币种会在当前周期建立独立纸面线路。</span>
+                </div>
+              </div>
+            </article>
+
+            <div class="live-command-bar">
+              <div class="live-status-block">
+                <span class="live-status-dot" id="liveStatusDot"></span>
+                <div>
+                  <strong id="liveStatusTitle">交易引擎实时验证尚未启动</strong>
+                  <span id="liveStatusText">
+                    使用交易引擎的当前方向、止损和目标位进行纸面验证。
+                  </span>
+                </div>
+              </div>
+              <div class="live-command-actions">
+                <span class="module-data-meta" id="liveRunMeta">--</span>
+                <button class="quiet-button live-refresh-button" id="refreshLiveTestButton" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 7v5h-5M4 17v-5h5" />
+                    <path d="M6.1 8.5A7 7 0 0 1 18.7 7L20 12M4 12l1.3 5A7 7 0 0 0 18 15.5" />
+                  </svg>
+                  刷新数据
+                </button>
+                <button class="quiet-button" id="resetLiveTestButton" type="button">
+                  清除记录
+                </button>
+                <button class="primary-action" id="startLiveTestButton" type="button">
+                  启动实时测试
+                </button>
+              </div>
+            </div>
+
+            <div class="live-control-strip">
+              <div class="live-strategy-summary">
+                <span>当前策略</span>
+                <strong id="liveStrategyName">EMA 趋势跟随</strong>
+                <small id="liveStrategyParams">EMA 9 / 21 · ATR 1.5</small>
+              </div>
+              <div class="live-margin-mode">
+                <span>保证金规则</span>
+                <div class="live-segmented" id="liveMarginModeControl">
+                  <button type="button" data-live-margin-mode="percent">
+                    权益比例
+                  </button>
+                  <button
+                    type="button"
+                    data-live-margin-mode="fixed"
+                    class="active"
+                  >
+                    固定U
+                  </button>
+                </div>
+              </div>
+              <div class="live-margin-mode live-compound-mode">
+                <span>复利策略</span>
+                <div class="live-segmented" id="liveCompoundModeControl">
+                  <button type="button" data-live-compound="true" class="active">
+                    复利开启
+                  </button>
+                  <button type="button" data-live-compound="false">
+                    固定本金
+                  </button>
+                </div>
+              </div>
+              <label class="live-compact-field hidden" id="liveMarginPctGroup">
+                <span>保证金上限</span>
+                <span class="suffix-input">
+                  <input id="liveMarginPct" type="number" min="1" max="100" step="1" value="10" />
+                  <small>%</small>
+                </span>
+              </label>
+              <label class="live-compact-field" id="liveFixedMarginGroup">
+                <span>每单保证金上限</span>
+                <span class="suffix-input">
+                  <input id="liveFixedMargin" type="number" min="1" max="100000" step="1" value="30" />
+                  <small>U</small>
+                </span>
+              </label>
+              <label class="live-compact-field">
+                <span>每笔风险</span>
+                <span class="suffix-input">
+                  <input id="liveRiskPct" type="number" min="0.1" max="10" step="0.1" value="1" />
+                  <small>%</small>
+                </span>
+              </label>
+              <label class="live-compact-field">
+                <span>杠杆</span>
+                <span class="suffix-input">
+                  <input id="liveLeverage" type="number" min="1" max="500" step="1" value="200" />
+                  <small>×</small>
+                </span>
+              </label>
+              <div class="live-mode-note">
+                固定 U 模式按每单设定保证金开仓；开启复利后，下一笔保证金随实时权益比例缩放。参数调整应用于后续新开仓，已完成的交易记录保持不变。
+              </div>
+            </div>
+
+            <div class="live-metrics">
+              <article>
+                <span>实时权益</span>
+                <strong id="liveEquityValue">--</strong>
+                <small id="liveInitialEquity">尚未启动</small>
+              </article>
+              <article>
+                <span>累计收益</span>
+                <strong id="liveReturnValue">--</strong>
+                <small>按当前策略纸面交易</small>
+              </article>
+              <article>
+                <span>最大回撤</span>
+                <strong id="liveDrawdownValue">--</strong>
+                <small>基于逐根K线权益</small>
+              </article>
+              <article>
+                <span>完成交易</span>
+                <strong id="liveTradeCountValue">--</strong>
+                <small id="liveWinRateValue">--</small>
+              </article>
+              <article>
+                <span>复利倍数</span>
+                <strong id="liveCompoundValue">--</strong>
+                <small>当前权益 / 初始权益</small>
+              </article>
+            </div>
+
+            <div class="live-research-grid">
+              <article class="live-chart-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">实时纸面权益</span>
+                    <h2>复利资金曲线</h2>
+                  </div>
+                  <div class="module-card-actions">
+                    <span class="module-data-meta" id="liveChartMeta">--</span>
+                    <div class="mini-zoom" aria-label="实时资金曲线缩放">
+                      <button type="button" id="liveZoomOut" aria-label="缩小实时资金曲线">−</button>
+                      <span id="liveZoomLabel">全览</span>
+                      <button type="button" id="liveZoomIn" aria-label="放大实时资金曲线">＋</button>
+                      <button type="button" id="liveZoomReset" aria-label="恢复实时资金曲线全览">全览</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="live-chart-stage">
+                  <canvas
+                    id="liveEquityChart"
+                    role="img"
+                    aria-label="实时策略验证复利资金曲线"
+                  ></canvas>
+                  <div class="equity-tooltip hidden" id="liveEquityTooltip"></div>
+                  <div class="module-empty" id="liveEmpty">
+                    <strong>尚未启动交易引擎验证</strong>
+                    <p>启动后会记录交易引擎在每根新收盘 K 线上的纸面交易结果。</p>
+                  </div>
+                </div>
+              </article>
+
+              <article class="live-verdict-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">持续交易判定</span>
+                    <h2>复利可行性</h2>
+                  </div>
+                  <span class="live-verdict-badge waiting" id="liveVerdictBadge">
+                    待测试
+                  </span>
+                </div>
+                <p class="live-verdict-copy" id="liveVerdictText">
+                  至少完成 5 笔纸面交易后，系统才会判断策略是否具备持续复利条件。
+                </p>
+                <div class="live-checklist" id="liveChecklist">
+                  <div><span>样本数量</span><strong>--</strong></div>
+                  <div><span>最大回撤</span><strong>--</strong></div>
+                  <div><span>盈亏因子</span><strong>--</strong></div>
+                  <div><span>连续亏损</span><strong>--</strong></div>
+                </div>
+              </article>
+
+              <article class="live-signal-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">当前执行状态</span>
+                    <h2>信号与持仓</h2>
+                  </div>
+                  <span class="live-signal-badge waiting" id="liveSignalSide">
+                    等待
+                  </span>
+                </div>
+                <div class="live-signal-price">
+                  <span id="liveSignalTime">--</span>
+                  <strong id="liveSignalPrice">--</strong>
+                  <small id="liveSignalReason">等待策略信号</small>
+                </div>
+                <div class="live-position-box" id="livePositionBox">
+                  当前没有纸面持仓
+                </div>
+              </article>
+            </div>
+
+            <article class="live-record-card">
+              <div class="module-card-heading">
+                <div>
+                  <span class="section-kicker">验证日志</span>
+                  <h2>持续复利评估记录</h2>
+                </div>
+                <div class="live-log-tabs" id="liveLogTabs">
+                  <button type="button" class="active" data-live-log-view="assessment">
+                    复利评估
+                  </button>
+                  <button type="button" data-live-log-view="positions">
+                    持仓历史
+                  </button>
+                </div>
+              </div>
+              <div class="live-log-view" id="liveAssessmentView">
+                <div class="live-log-meta" id="liveRecordMeta">尚无记录</div>
+                <div class="live-assessment-list" id="liveAssessmentList">
+                  <div class="table-empty-row">启动实时测试后显示评估记录</div>
+                </div>
+              </div>
+              <div class="live-log-view hidden" id="livePositionHistoryView">
+                <div class="live-log-meta" id="livePositionMeta">尚无持仓</div>
+                <div class="live-position-history" id="livePositionHistory">
+                  <div class="table-empty-row">暂无历史持仓</div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="learning-panel hidden" id="learningPanel">
+            <div class="live-command-bar">
+              <div class="live-status-block">
+                <span class="live-status-dot" id="learningStatusDot"></span>
+                <div>
+                  <strong id="learningStatusTitle">学习模型尚未初始化</strong>
+                  <span id="learningStatusText">
+                    使用当前币种和周期训练自适应方向模型。
+                  </span>
+                </div>
+              </div>
+              <div class="live-command-actions">
+                <span class="module-data-meta" id="learningModelMeta">--</span>
+                <button class="quiet-button" id="learningToggleButton" type="button">
+                  开启实时监测
+                </button>
+                <button class="primary-action" id="learningRetrainButton" type="button">
+                  重新训练
+                </button>
+              </div>
+            </div>
+
+            <div class="learning-control-strip">
+              <label class="live-compact-field">
+                <span>方向确认阈值</span>
+                <span class="suffix-input">
+                  <input id="learningThreshold" type="number" min="0.51" max="0.9" step="0.01" value="0.56" />
+                  <small>P</small>
+                </span>
+              </label>
+              <label class="equity-sync-toggle learning-live-toggle">
+                <input id="learningFilterLive" type="checkbox" checked />
+                <span>用于实时验证过滤</span>
+              </label>
+              <div class="live-mode-note">
+                模型按时间顺序划分训练与验证样本，不随机打乱。实时监测只更新预测和评估记录，不会提交真实订单。
+              </div>
+            </div>
+
+            <div class="learning-metrics">
+              <article>
+                <span>上涨概率</span>
+                <strong id="learningProbability">--</strong>
+                <small>下一预测窗口</small>
+              </article>
+              <article>
+                <span>模型方向</span>
+                <strong id="learningDirection">--</strong>
+                <small id="learningDirectionHint">等待训练</small>
+              </article>
+              <article>
+                <span>验证准确率</span>
+                <strong id="learningAccuracy">--</strong>
+                <small>时间隔离测试集</small>
+              </article>
+              <article>
+                <span>对数损失</span>
+                <strong id="learningLogLoss">--</strong>
+                <small>越低越稳定</small>
+              </article>
+              <article>
+                <span>训练样本</span>
+                <strong id="learningSamples">--</strong>
+                <small id="learningTrainTime">尚未训练</small>
+              </article>
+            </div>
+
+            <div class="learning-grid">
+              <article class="learning-chart-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">实时学习监测</span>
+                    <h2>预测概率轨迹</h2>
+                  </div>
+                  <span class="module-data-meta" id="learningProbabilityMeta">--</span>
+                </div>
+                <div class="learning-chart-stage">
+                  <canvas
+                    id="learningProbabilityChart"
+                    role="img"
+                    aria-label="自适应学习模型的实时上涨概率曲线"
+                  ></canvas>
+                  <div class="module-empty" id="learningEmpty">
+                    <strong>模型尚未训练</strong>
+                    <p>打开本页会自动用当前币种已收盘 K 线训练模型。</p>
+                  </div>
+                </div>
+              </article>
+
+              <article class="learning-health-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">模型健康</span>
+                    <h2>可持续监测</h2>
+                  </div>
+                  <span class="live-verdict-badge waiting" id="learningHealthBadge">
+                    等待
+                  </span>
+                </div>
+                <div class="learning-health-list" id="learningHealthList">
+                  <div><span>数据完整性</span><strong>--</strong></div>
+                  <div><span>验证样本</span><strong>--</strong></div>
+                  <div><span>模型稳定性</span><strong>--</strong></div>
+                  <div><span>方向偏置</span><strong>--</strong></div>
+                </div>
+              </article>
+
+              <article class="learning-weights-card">
+                <div class="module-card-heading">
+                  <div>
+                    <span class="section-kicker">在线学习结果</span>
+                    <h2>特征权重</h2>
+                  </div>
+                </div>
+                <div class="learning-weights" id="learningWeights">
+                  <div class="table-empty-row">等待模型训练</div>
+                </div>
+              </article>
+            </div>
+
+            <article class="learning-log-card">
+              <div class="module-card-heading">
+                <div>
+                  <span class="section-kicker">推理记录</span>
+                  <h2>实时预测日志</h2>
+                </div>
+                <span class="module-data-meta" id="learningLogMeta">尚无记录</span>
+              </div>
+              <div class="learning-log-list" id="learningLogList">
+                <div class="table-empty-row">开启实时监测后记录每根新K线的预测</div>
+              </div>
+            </article>
+          </section>
+        </main>
+
+        <main
+          class="review-main hidden"
+          id="reviewMain"
+          aria-labelledby="reviewPageTitle"
+        >
+          <header class="module-header">
+            <div class="module-title-block">
+              <span class="section-kicker">交易复盘</span>
+              <div class="module-title-row">
+                <h1 id="reviewPageTitle">交易复盘工作台</h1>
+                <span class="module-symbol" id="reviewTradeBadge">0 笔</span>
+              </div>
+              <p>
+                记录已完成的交易，按账户影响与 R 倍数检查执行质量。数据只保存在当前浏览器。
+              </p>
+            </div>
+            <div class="module-actions">
+              <label class="module-select-filter">
+                <span>币种</span>
+                <select id="reviewSymbolFilter">
+                  <option value="all">全部币种</option>
+                </select>
+              </label>
+              <button class="quiet-button" id="loadSampleTrades" type="button">
+                载入示例
+              </button>
+              <button class="primary-action" id="openTradeDialog" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                记录交易
+              </button>
+            </div>
+          </header>
+
+          <div class="review-metrics">
+            <article>
+              <span>累计盈亏</span>
+              <strong id="reviewNetPnl">--</strong>
+              <small id="reviewNetReturn">等待记录</small>
+            </article>
+            <article>
+              <span>胜率</span>
+              <strong id="reviewWinRate">--</strong>
+              <small id="reviewWinLoss">--</small>
+            </article>
+            <article>
+              <span>平均 R</span>
+              <strong id="reviewAverageR">--</strong>
+              <small>按止损风险归一</small>
+            </article>
+            <article>
+              <span>最大回撤</span>
+              <strong id="reviewMaxDrawdown">--</strong>
+              <small>按累计权益曲线</small>
+            </article>
+          </div>
+
+          <div class="review-grid">
+            <article class="review-chart-card">
+              <div class="module-card-heading">
+                <div>
+                  <span class="section-kicker">逐笔影响</span>
+                  <h2>累计权益变化</h2>
+                </div>
+                <div class="review-chart-actions">
+                  <div class="review-tabs" id="reviewFilter">
+                    <button type="button" data-review-filter="all" class="active">
+                      全部
+                    </button>
+                    <button type="button" data-review-filter="win">盈利</button>
+                    <button type="button" data-review-filter="loss">亏损</button>
+                  </div>
+                  <div class="mini-zoom" aria-label="复盘资金曲线缩放">
+                    <button type="button" id="reviewZoomOut" aria-label="缩小复盘资金曲线">−</button>
+                    <span id="reviewZoomLabel">全览</span>
+                    <button type="button" id="reviewZoomIn" aria-label="放大复盘资金曲线">＋</button>
+                    <button type="button" id="reviewZoomReset" aria-label="恢复复盘资金曲线全览">全览</button>
+                  </div>
+                </div>
+              </div>
+              <div class="review-chart-stage">
+                <canvas
+                  id="reviewEquityChart"
+                  role="img"
+                  aria-label="交易复盘累计权益变化图"
+                ></canvas>
+                <div class="equity-tooltip hidden" id="reviewEquityTooltip"></div>
+                <div class="module-empty" id="reviewEmpty">
+                  <strong>还没有复盘记录</strong>
+                  <p>添加第一笔已完成交易，或载入示例查看模块效果。</p>
+                </div>
+              </div>
+              <div class="research-chart-foot">
+                <span><i class="research-legend-line equity"></i><span id="reviewChartLegend">累计盈亏</span></span>
+                <span id="reviewChartSummary">0 笔交易</span>
+              </div>
+            </article>
+
+            <article class="review-insight-card">
+              <div class="module-card-heading">
+                <div>
+                  <span class="section-kicker">执行质量</span>
+                  <h2>行为标签</h2>
+                </div>
+              </div>
+              <div class="review-insight-list" id="reviewInsightList">
+                <div class="review-insight-row">
+                  <span>等待交易记录</span>
+                  <strong>--</strong>
+                </div>
+              </div>
+              <div class="review-note">
+                <span>复盘原则</span>
+                <p>
+                  先判断交易是否符合预案，再判断盈亏。盈利不等于正确，亏损也不等于错误。
+                </p>
+              </div>
+            </article>
+          </div>
+
+          <article class="review-trades-card">
+            <div class="module-card-heading">
+              <div>
+                <span class="section-kicker">交易日志</span>
+                <h2>已完成交易</h2>
+              </div>
+              <span class="module-data-meta" id="reviewTradeMeta">--</span>
+            </div>
+            <div class="review-table-wrap">
+              <table class="review-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>合约</th>
+                    <th>方向</th>
+                    <th>保证金 / 杠杆</th>
+                    <th>入场 → 出场</th>
+                    <th>R 倍数</th>
+                    <th>盈亏</th>
+                    <th>标签</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="reviewTradeRows">
+                  <tr class="table-empty-row">
+                    <td colspan="9">暂无复盘交易</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </main>
+
+        <aside
+          class="risk-panel"
+          id="riskPanel"
+          aria-label="风险参数与策略执行"
+        >
+          <div class="panel-heading risk-heading">
+            <div>
+              <span class="section-kicker">风险控制台</span>
+              <h2>执行参数</h2>
+            </div>
+            <span class="risk-mode-tag" id="modeBadge">全仓</span>
+          </div>
+
+          <div class="config-section">
+            <label class="field-label">保证金模式</label>
+            <div class="segmented-control" id="marginModeControl">
+              <button type="button" data-mode="cross" class="active">
+                全仓
+              </button>
+              <button type="button" data-mode="isolated">逐仓</button>
+            </div>
+
+            <label class="field-label stop-mode-label">止损规则</label>
+            <div class="segmented-control" id="stopModeControl">
+              <button type="button" data-stop-mode="dynamic" class="active">
+                引擎动态
+              </button>
+              <button type="button" data-stop-mode="fixed">固定 ROI</button>
+            </div>
+
+            <div class="field-block leverage-field">
+              <div class="field-title-row">
+                <label class="field-label" for="leverageInput">杠杆倍数</label>
+                <span class="danger-label">极高风险</span>
+              </div>
+              <div class="number-field">
+                <input
+                  id="leverageInput"
+                  type="number"
+                  min="1"
+                  max="500"
+                  step="1"
+                  value="200"
+                  inputmode="numeric"
+                />
+                <span>×</span>
+              </div>
+              <input
+                class="range-input"
+                id="leverageRange"
+                type="range"
+                min="1"
+                max="500"
+                value="200"
+                aria-label="杠杆倍数滑块"
+              />
+              <div class="range-labels">
+                <span>1×</span>
+                <span>100×</span>
+                <span>300×</span>
+                <span>500×</span>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <label class="input-group">
+                <span>账户总资金</span>
+                <span class="input-shell">
+                  <input
+                    id="accountEquityInput"
+                    type="number"
+                    min="10"
+                    max="10000000"
+                    step="10"
+                    value="300"
+                    inputmode="decimal"
+                  />
+                  <small>USDT</small>
+                </span>
+              </label>
+              <label class="input-group">
+                <span>单笔保证金</span>
+                <span class="input-shell">
+                  <input
+                    id="capitalInput"
+                    type="number"
+                    min="10"
+                    max="10000000"
+                    step="10"
+                    value="30"
+                    inputmode="decimal"
+                  />
+                  <small>USDT</small>
+                </span>
+              </label>
+            </div>
+            <div class="equity-sync-row">
+              <label class="equity-sync-toggle">
+                <input id="syncLiveEquity" type="checkbox" checked />
+                <span>跟随实时验证权益</span>
+              </label>
+              <button id="syncEquityNow" type="button">同步当前权益</button>
+            </div>
+
+            <div class="field-grid">
+              <label class="input-group" id="stopRoiGroup">
+                <span>止损（保证金 ROI）</span>
+                <span class="input-shell">
+                  <input
+                    id="stopRoiInput"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    step="5"
+                    value="200"
+                    inputmode="numeric"
+                  />
+                  <small>%</small>
+                </span>
+              </label>
+              <label class="input-group">
+                <span>止盈（保证金 ROI）</span>
+                <span class="input-shell">
+                  <input
+                    id="takeRoiInput"
+                    type="number"
+                    min="1"
+                    max="2000"
+                    step="10"
+                    value="300"
+                    inputmode="numeric"
+                  />
+                  <small>%</small>
+                </span>
+              </label>
+            </div>
+
+            <p class="field-help" id="positionSummary">
+              账户 300U，单笔保证金 30U。全仓强平按单仓位、无其他持仓估算。
+            </p>
+          </div>
+
+          <section class="risk-gate critical" id="riskGate" aria-live="polite">
+            <div class="risk-gate-head">
+              <span class="risk-gate-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3 2.8 19h18.4L12 3Z" />
+                  <path d="M12 9v4.5M12 17h.01" />
+                </svg>
+              </span>
+              <div>
+                <strong id="riskGateTitle">强平风险极高</strong>
+                <span id="riskGateBrief">正在计算安全边界</span>
+              </div>
+            </div>
+            <p id="riskGateMessage">等待行情后评估止损和强平价格。</p>
+          </section>
+
+          <section class="exposure-card">
+            <div class="exposure-title">
+              <span>风险距离</span>
+              <strong id="riskRatio">--</strong>
+            </div>
+            <div class="risk-ruler">
+              <div class="ruler-track">
+                <span class="ruler-liquidation" id="rulerLiquidation"></span>
+                <span class="ruler-stop" id="rulerStop"></span>
+                <span class="ruler-entry" id="rulerEntry"></span>
+                <span class="ruler-take" id="rulerTake"></span>
+              </div>
+              <div class="ruler-labels">
+                <span>强平</span>
+                <span>止损</span>
+                <span>现价</span>
+                <span>止盈</span>
+              </div>
+            </div>
+            <dl class="exposure-grid">
+              <div>
+                <dt>名义仓位</dt>
+                <dd id="notionalValue">-- USDT</dd>
+              </div>
+              <div>
+                <dt>保证金占用</dt>
+                <dd id="marginUsage">--</dd>
+              </div>
+              <div>
+                <dt>参数最大亏损</dt>
+                <dd id="maxLossValue">--</dd>
+              </div>
+              <div>
+                <dt>参数止盈收益</dt>
+                <dd id="maxTakeValue">--</dd>
+              </div>
+              <div>
+                <dt>估算强平价</dt>
+                <dd id="liquidationPrice">--</dd>
+              </div>
+              <div>
+                <dt>止损 / 止盈价</dt>
+                <dd>
+                  <span id="parameterStopPrice">--</span>
+                  <span class="price-divider">/</span>
+                  <span id="parameterTakePrice">--</span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <button class="apply-button" id="applySettings" type="button">
+            <span>锁定当前风控参数</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14M14 7l5 5-5 5" />
+            </svg>
+          </button>
+
+          <button class="protection-button" id="protectionPreset" type="button">
+            采用可执行的风控参考
+          </button>
+
+          <div class="strategy-verdict" id="strategyVerdict">
+            <span>
+              <i class="verdict-dot"></i>
+              策略建议
+            </span>
+            <p>等待市场数据与参数计算。</p>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="app-footer">
+        <span>
+          <i class="footer-dot"></i>
+          公开行情 · 只读研究模式 · 不连接交易密钥
+        </span>
+        <p>
+          高风险警示：加密货币永续合约可能导致全部保证金损失。策略输出仅用于研究与风控演示，不构成投资建议。
+        </p>
+      </footer>
+    </div>
+
+    <dialog class="market-dialog" id="marketDialog" aria-labelledby="dialogTitle">
+      <form method="dialog" class="dialog-shell">
+        <div class="dialog-head">
+          <div>
+            <span class="section-kicker">合约目录</span>
+            <h2 id="dialogTitle">添加交易对</h2>
+          </div>
+          <button
+            class="icon-button dialog-close"
+            value="cancel"
+            aria-label="关闭"
+            type="submit"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <label class="dialog-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m16 16 4 4" />
+          </svg>
+          <input
+            id="marketSearchInput"
+            type="search"
+            placeholder="输入 BTC、ETH 或 SOL"
+            autocomplete="off"
+          />
+        </label>
+
+        <div class="market-dialog-meta">
+          <span>按 24h 成交额排序</span>
+          <span id="instrumentCount">加载中</span>
+        </div>
+        <div class="instrument-list" id="instrumentList">
+          <div class="instrument-loading">
+            <div class="instrument-loading-line"></div>
+            <div class="instrument-loading-line"></div>
+            <div class="instrument-loading-line"></div>
+          </div>
+        </div>
+
+        <div class="dialog-foot">
+          <p>只展示 Binance USDT 本位永续合约。</p>
+          <button class="primary-button" id="addSelectedMarket" type="button" disabled>
+            添加自选
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog
+      class="market-dialog trade-dialog"
+      id="tradeDialog"
+      aria-labelledby="tradeDialogTitle"
+    >
+      <form method="dialog" class="dialog-shell">
+        <div class="dialog-head">
+          <div>
+            <span class="section-kicker">交易日志</span>
+            <h2 id="tradeDialogTitle">记录一笔已完成交易</h2>
+          </div>
+          <button
+            class="icon-button dialog-close"
+            value="cancel"
+            aria-label="关闭"
+            type="submit"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="trade-form-grid">
+          <label class="research-field">
+            <span>合约</span>
+            <input id="tradeSymbolInput" type="text" value="BTCUSDT" maxlength="24" />
+          </label>
+          <label class="research-field">
+            <span>方向</span>
+            <select id="tradeSideInput">
+              <option value="long">做多</option>
+              <option value="short">做空</option>
+            </select>
+          </label>
+          <label class="research-field">
+            <span>保证金</span>
+            <input id="tradeMarginInput" type="number" min="1" step="1" value="30" />
+          </label>
+          <label class="research-field">
+            <span>杠杆</span>
+            <input id="tradeLeverageInput" type="number" min="1" max="500" step="1" value="200" />
+          </label>
+          <label class="research-field">
+            <span>入场价</span>
+            <input id="tradeEntryInput" type="number" min="0.0000001" step="any" />
+          </label>
+          <label class="research-field">
+            <span>出场价</span>
+            <input id="tradeExitInput" type="number" min="0.0000001" step="any" />
+          </label>
+          <label class="research-field">
+            <span>预设风险价 <small>用于 R 倍数</small></span>
+            <input id="tradeRiskInput" type="number" min="0.0000001" step="any" />
+          </label>
+          <label class="research-field">
+            <span>手续费</span>
+            <span class="suffix-input">
+              <input id="tradeFeeInput" type="number" min="0" step="0.01" value="1" />
+              <small>U</small>
+            </span>
+          </label>
+          <label class="research-field">
+            <span>执行标签</span>
+            <select id="tradeTagInput">
+              <option value="按计划执行">按计划执行</option>
+              <option value="追单">追单</option>
+              <option value="逆势">逆势</option>
+              <option value="提前止盈">提前止盈</option>
+              <option value="扛单">扛单</option>
+            </select>
+          </label>
+          <label class="research-field">
+            <span>交易时间</span>
+            <input id="tradeDateInput" type="datetime-local" />
+          </label>
+          <label class="research-field full-span">
+            <span>复盘备注</span>
+            <textarea
+              id="tradeNoteInput"
+              rows="3"
+              maxlength="300"
+              placeholder="入场依据、执行偏差、下一次如何改进"
+            ></textarea>
+          </label>
+        </div>
+
+        <div class="dialog-foot">
+          <p>交易数据仅保存在本浏览器，不会上传。</p>
+          <button class="primary-button" id="saveTradeButton" type="button">
+            保存交易
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "axiom-quant-terminal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A dependency-free crypto quant research terminal.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  }
+}
