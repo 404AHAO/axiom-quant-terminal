@@ -13,11 +13,13 @@
     <meta name="theme-color" content="#111416" />
     <title>Axiom · 加密量化终端</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=20261202-3" />
-    <link rel="stylesheet" href="/auth.css?v=20261202-3" />
-    <link rel="stylesheet" href="/opening-command.css?v=20261202-1" />
-    <link rel="stylesheet" href="/market-depth.css?v=20261202-2" />
-    <link rel="stylesheet" href="/chart-tools.css?v=20261202-2" />
+    <link rel="stylesheet" href="/styles.css?v=20261202-6" />
+    <link rel="stylesheet" href="/auth.css?v=20261202-7" />
+    <link rel="stylesheet" href="/opening-command.css?v=20261202-6" />
+    <link rel="stylesheet" href="/market-depth.css?v=20261202-6" />
+    <link rel="stylesheet" href="/chart-tools.css?v=20261202-6" />
+    <link rel="stylesheet" href="/market-icons.css?v=20261202-6" />
+    <link rel="stylesheet" href="/themes.css?v=20261202-6" />
   </head>
   <body>
     <section
@@ -105,6 +107,11 @@
       </div>
     </section>
 
+    <div class="theme-atmosphere" aria-hidden="true">
+      <div class="theme-aurora"></div>
+      <canvas id="themeParticles"></canvas>
+      <div class="theme-vignette"></div>
+    </div>
     <div class="ambient-grid" aria-hidden="true"></div>
 
     <div class="app-shell is-auth-pending" id="app" aria-hidden="true">
@@ -181,6 +188,23 @@
             --:--:--
           </time>
           <button
+            class="icon-button theme-button"
+            id="themeButton"
+            type="button"
+            aria-label="切换界面主题"
+            aria-expanded="false"
+            aria-controls="themePopover"
+            title="切换界面主题"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a9 9 0 1 0 0 18h1.2a1.8 1.8 0 0 0 0-3.6h-.7a1.5 1.5 0 0 1 0-3h2.2A6.3 6.3 0 0 0 21 8.1 6.5 6.5 0 0 0 14.5 3H12Z" />
+              <circle cx="7.6" cy="9" r=".8" />
+              <circle cx="10" cy="6.5" r=".8" />
+              <circle cx="14" cy="6.2" r=".8" />
+              <circle cx="17.2" cy="8.3" r=".8" />
+            </svg>
+          </button>
+          <button
             class="icon-button refresh-button"
             id="refreshButton"
             type="button"
@@ -200,7 +224,14 @@
             aria-expanded="false"
             aria-controls="accountPopover"
           >
-            <span id="accountInitial">Q</span>
+            <img
+              class="account-avatar-image"
+              src="/account-avatar.jpg?v=20261202-7"
+              alt=""
+              width="210"
+              height="210"
+              draggable="false"
+            />
           </button>
 
           <section class="account-popover" id="accountPopover" hidden>
@@ -212,6 +243,71 @@
               后台管理
             </button>
             <button id="signOutButton" type="button">退出登录</button>
+          </section>
+
+          <section
+            class="theme-popover"
+            id="themePopover"
+            aria-label="界面主题"
+            hidden
+          >
+            <div class="theme-popover-head">
+              <div>
+                <strong>界面主题</strong>
+                <span>切换后自动同步到研究账户</span>
+              </div>
+              <i aria-hidden="true"></i>
+            </div>
+            <div class="theme-option-grid">
+              <button
+                class="theme-option"
+                type="button"
+                data-theme-option="deep-sea"
+                aria-pressed="true"
+              >
+                <span class="theme-preview deep-sea" aria-hidden="true"></span>
+                <span><strong>深海</strong><small>深蓝夜航</small></span>
+                <svg viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="m4.2 9.4 3 3.1 6.7-7" />
+                </svg>
+              </button>
+              <button
+                class="theme-option"
+                type="button"
+                data-theme-option="dark-particles"
+                aria-pressed="false"
+              >
+                <span class="theme-preview dark-particles" aria-hidden="true"></span>
+                <span><strong>暗黑粒子</strong><small>星尘流动</small></span>
+                <svg viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="m4.2 9.4 3 3.1 6.7-7" />
+                </svg>
+              </button>
+              <button
+                class="theme-option"
+                type="button"
+                data-theme-option="copper-haze"
+                aria-pressed="false"
+              >
+                <span class="theme-preview copper-haze" aria-hidden="true"></span>
+                <span><strong>赤铜微光</strong><small>暖铜余烬</small></span>
+                <svg viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="m4.2 9.4 3 3.1 6.7-7" />
+                </svg>
+              </button>
+              <button
+                class="theme-option"
+                type="button"
+                data-theme-option="aurora-night"
+                aria-pressed="false"
+              >
+                <span class="theme-preview aurora-night" aria-hidden="true"></span>
+                <span><strong>极光冷夜</strong><small>青绿极光</small></span>
+                <svg viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="m4.2 9.4 3 3.1 6.7-7" />
+                </svg>
+              </button>
+            </div>
           </section>
         </div>
       </header>
@@ -366,23 +462,6 @@
                     分时
                   </button>
                 </div>
-                <button
-                  class="indicator-toggle active"
-                  id="indicatorToggle"
-                  type="button"
-                  aria-pressed="true"
-                  title="显示或隐藏均线"
-                >
-                  EMA
-                </button>
-                <button
-                  class="indicator-toggle indicator-manager-button"
-                  id="indicatorManagerButton"
-                  type="button"
-                  title="管理图表指标"
-                >
-                  指标
-                </button>
                 <div class="timeframe-group" aria-label="K线周期">
                   <button type="button" data-interval="5m">5分</button>
                   <button type="button" data-interval="15m" class="active">
@@ -661,6 +740,24 @@
                 </span>
                 <span class="chart-lag" id="chartLag">数据间隔 --</span>
               </div>
+              <div class="chart-indicator-strip" id="chartIndicatorStrip">
+                <span class="chart-indicator-label">指标</span>
+                <button type="button" data-chart-indicator-toggle="ema">EMA</button>
+                <button type="button" data-chart-indicator-toggle="sar">SAR</button>
+                <button type="button" data-chart-indicator-toggle="supportResistance">撑压</button>
+                <button type="button" data-chart-indicator-toggle="supertrend">超级趋势</button>
+                <button type="button" data-chart-indicator-toggle="donchian">唐奇安</button>
+                <button type="button" data-chart-indicator-toggle="macd">MACD</button>
+                <button type="button" data-chart-indicator-toggle="kdj">KDJ</button>
+                <button
+                  class="chart-indicator-settings"
+                  id="indicatorManagerButton"
+                  type="button"
+                  title="管理图表指标"
+                >
+                  参数
+                </button>
+              </div>
             </div>
 
             <aside class="market-depth-panel" aria-label="市场委托和最新成交">
@@ -900,9 +997,19 @@
                   <h2>开仓指令</h2>
                 </div>
                 <div class="opening-command-actions">
-                  <span class="opening-command-status" id="openingCommandStatus">
-                    等待有效信号
-                  </span>
+                  <label class="opening-command-picker">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m7 10 5 5 5-5" />
+                    </svg>
+                    <select
+                      class="opening-command-status"
+                      id="openingCommandSelector"
+                      aria-label="切换开仓指令币种"
+                      disabled
+                    >
+                      <option value="">等待有效信号</option>
+                    </select>
+                  </label>
                   <button
                     class="quiet-button opening-push-toggle"
                     id="openingPushToggle"
@@ -2391,11 +2498,11 @@
     </aside>
 
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-    <script src="/auth-config.js"></script>
-    <script src="/vendor/supabase.js"></script>
-    <script src="/auth.js"></script>
-    <script src="/cloud-sync.js"></script>
-    <script src="/admin.js"></script>
-    <script src="/app.js"></script>
+    <script src="/auth-config.js?v=20261202-6"></script>
+    <script src="/vendor/supabase.js?v=20261202-6"></script>
+    <script src="/auth.js?v=20261202-6"></script>
+    <script src="/cloud-sync.js?v=20261202-6"></script>
+    <script src="/admin.js?v=20261202-6"></script>
+    <script src="/app.js?v=20261202-6"></script>
   </body>
 </html>

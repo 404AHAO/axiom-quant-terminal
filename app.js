@@ -80,6 +80,42 @@
     color: "#7fb0ff",
     lineWidth: 1.5
   };
+  const THEME_IDS = new Set([
+    "deep-sea",
+    "dark-particles",
+    "copper-haze",
+    "aurora-night"
+  ]);
+  const THEME_META = {
+    "deep-sea": {
+      label: "深海",
+      color: "#111416",
+      particleCount: 30,
+      colors: ["190, 216, 239"],
+      type: "dust"
+    },
+    "dark-particles": {
+      label: "暗黑粒子",
+      color: "#050708",
+      particleCount: 104,
+      colors: ["220, 231, 238", "144, 166, 182"],
+      type: "network"
+    },
+    "copper-haze": {
+      label: "赤铜微光",
+      color: "#120c09",
+      particleCount: 52,
+      colors: ["242, 160, 97", "214, 116, 67"],
+      type: "embers"
+    },
+    "aurora-night": {
+      label: "极光冷夜",
+      color: "#071012",
+      particleCount: 72,
+      colors: ["111, 221, 196", "116, 139, 231"],
+      type: "aurora"
+    }
+  };
   const LEARNING_FEATURES = [
     "EMA 趋势",
     "长期趋势",
@@ -188,6 +224,12 @@
   let refreshInFlight = false;
   let fullSyncInFlight = false;
   let openingAlertTimer = null;
+  let themeAnimationFrame = 0;
+  let themeParticles = [];
+  let themeCanvasSize = { width: 0, height: 0, dpr: 1 };
+  let activeTheme = "";
+  let lastThemeFrame = 0;
+  let themeResizeTimer = 0;
   const syncChannel =
     "BroadcastChannel" in window
       ? new BroadcastChannel("axiom-web-sync-v1")
@@ -336,7 +378,9 @@
       capital: 30,
       stopRoi: 200,
       takeRoi: 300,
-      syncLiveEquity: true
+      syncLiveEquity: true,
+      theme: "deep-sea",
+      themeUpdatedAt: 0
     };
     try {
       const parsed = JSON.parse(
@@ -359,7 +403,9 @@
         syncLiveEquity:
           parsed.syncLiveEquity === undefined
             ? defaults.syncLiveEquity
-            : Boolean(parsed.syncLiveEquity)
+            : Boolean(parsed.syncLiveEquity),
+        theme: THEME_IDS.has(parsed.theme) ? parsed.theme : defaults.theme,
+        themeUpdatedAt: Math.max(0, Number(parsed.themeUpdatedAt) || 0)
       };
     } catch {
       return defaults;
@@ -474,6 +520,8 @@
     const defaults = {
       directions: {},
       current: null,
+      selectedCommandId: null,
+      latestCommands: {},
       history: [],
       notificationsEnabled: false
     };
@@ -482,15 +530,28 @@
         readBusinessItem(STORAGE_KEYS.openingSignals) || "null"
       );
       if (!parsed || typeof parsed !== "object") return defaults;
+      const current =
+        parsed.current && typeof parsed.current === "object"
+          ? parsed.current
+          : null;
+      const latestCommands =
+        parsed.latestCommands && typeof parsed.latestCommands === "object"
+          ? { ...parsed.latestCommands }
+          : {};
+      if (current?.symbol && !latestCommands[current.symbol]) {
+        latestCommands[current.symbol] = current;
+      }
       return {
         directions:
           parsed.directions && typeof parsed.directions === "object"
             ? parsed.directions
             : {},
-        current:
-          parsed.current && typeof parsed.current === "object"
-            ? parsed.current
+        current,
+        selectedCommandId:
+          typeof parsed.selectedCommandId === "string"
+            ? parsed.selectedCommandId
             : null,
+        latestCommands,
         history: Array.isArray(parsed.history) ? parsed.history.slice(0, 40) : [],
         notificationsEnabled: parsed.notificationsEnabled === true
       };
@@ -505,6 +566,200 @@
     return Math.min(max, Math.max(min, number));
   }
 
+  function themeMeta(theme) {
+    return THEME_META[THEME_IDS.has(theme) ? theme : "deep-sea"];
+  }
+
+  function resizeThemeParticles() {
+    const canvas = el.themeParticles;
+    if (!canvas) return false;
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (
+      width === themeCanvasSize.width &&
+      height === themeCanvasSize.height &&
+      dpr === themeCanvasSize.dpr
+    ) {
+      return false;
+    }
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    const context = canvas.getContext("2d");
+    context?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    themeCanvasSize = { width, height, dpr };
+    return true;
+  }
+
+  function seedThemeParticles(theme) {
+    const meta = themeMeta(theme);
+    const areaScale = Math.min(
+      1.6,
+      Math.max(0.55, (window.innerWidth * window.innerHeight) / (1440 * 900))
+    );
+    const count = Math.max(18, Math.round(meta.particleCount * areaScale));
+    themeParticles = Array.from({ length: count }, (_, index) => ({
+      x: Math.random() * window.innerWidth,
+      y: Math.random() * window.innerHeight,
+      vx:
+        meta.type === "embers"
+          ? (Math.random() - 0.5) * 0.08
+          : (Math.random() - 0.5) * 0.16,
+      vy:
+        meta.type === "embers"
+          ? -0.08 - Math.random() * 0.16
+          : (Math.random() - 0.5) * 0.12,
+      size:
+        meta.type === "network"
+          ? 0.55 + Math.random() * 1.2
+          : 0.7 + Math.random() * 1.65,
+      alpha: 0.25 + Math.random() * 0.55,
+      color: meta.colors[index % meta.colors.length],
+      phase: Math.random() * Math.PI * 2
+    }));
+  }
+
+  function paintThemeFrame(timestamp = 0) {
+    const canvas = el.themeParticles;
+    if (!canvas || document.visibilityState === "hidden") return;
+    resizeThemeParticles();
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const meta = themeMeta(activeTheme);
+    const width = themeCanvasSize.width;
+    const height = themeCanvasSize.height;
+    context.clearRect(0, 0, width, height);
+
+    themeParticles.forEach((particle) => {
+      particle.x += particle.vx;
+      particle.y += particle.vy;
+      if (meta.type === "ember" || meta.type === "embers") {
+        particle.x += Math.sin(timestamp / 1700 + particle.phase) * 0.03;
+      }
+      if (particle.x < -20) particle.x = width + 20;
+      if (particle.x > width + 20) particle.x = -20;
+      if (particle.y < -20) {
+        particle.y = height + 20;
+        particle.x = Math.random() * width;
+      }
+      if (particle.y > height + 20) particle.y = -20;
+    });
+
+    if (meta.type === "network") {
+      context.lineWidth = 0.6;
+      for (let index = 0; index < themeParticles.length; index += 1) {
+        const first = themeParticles[index];
+        for (
+          let nextIndex = index + 1;
+          nextIndex < themeParticles.length;
+          nextIndex += 1
+        ) {
+          const second = themeParticles[nextIndex];
+          const dx = first.x - second.x;
+          const dy = first.y - second.y;
+          const distance = Math.hypot(dx, dy);
+          if (distance > 116) continue;
+          context.beginPath();
+          context.strokeStyle = `rgba(${first.color}, ${(1 - distance / 116) * 0.11})`;
+          context.moveTo(first.x, first.y);
+          context.lineTo(second.x, second.y);
+          context.stroke();
+        }
+      }
+    }
+
+    themeParticles.forEach((particle) => {
+      const shimmer =
+        meta.type === "aurora"
+          ? 0.72 + Math.sin(timestamp / 1100 + particle.phase) * 0.22
+          : 1;
+      context.beginPath();
+      context.fillStyle = `rgba(${particle.color}, ${particle.alpha * shimmer})`;
+      context.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+      context.fill();
+      if (meta.type === "embers" && particle.size > 1.5) {
+        context.beginPath();
+        context.fillStyle = `rgba(${particle.color}, ${particle.alpha * 0.08})`;
+        context.arc(particle.x, particle.y, particle.size * 4.5, 0, Math.PI * 2);
+        context.fill();
+      }
+    });
+  }
+
+  function runThemeAnimation(timestamp = 0) {
+    if (document.visibilityState === "hidden") {
+      themeAnimationFrame = 0;
+      return;
+    }
+    if (timestamp - lastThemeFrame >= 32) {
+      lastThemeFrame = timestamp;
+      paintThemeFrame(timestamp);
+    }
+    themeAnimationFrame = window.requestAnimationFrame(runThemeAnimation);
+  }
+
+  function startThemeAnimation(theme, { resized = false } = {}) {
+    if (!el.themeParticles) return;
+    const changedTheme = activeTheme !== theme;
+    activeTheme = theme;
+    if (changedTheme || resized) {
+      seedThemeParticles(theme);
+    }
+    resizeThemeParticles();
+    paintThemeFrame(performance.now());
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      window.cancelAnimationFrame(themeAnimationFrame);
+      themeAnimationFrame = 0;
+      return;
+    }
+    if (!themeAnimationFrame) {
+      themeAnimationFrame = window.requestAnimationFrame(runThemeAnimation);
+    }
+  }
+
+  function applyTheme(theme, { persist = false } = {}) {
+    const nextTheme = THEME_IDS.has(theme) ? theme : "deep-sea";
+    const meta = themeMeta(nextTheme);
+    const changed = state.settings.theme !== nextTheme;
+    state.settings.theme = nextTheme;
+    if (persist && changed) {
+      state.settings.themeUpdatedAt = Date.now();
+    }
+    document.documentElement.dataset.theme = nextTheme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", meta.color);
+    document.querySelectorAll("[data-theme-option]").forEach((button) => {
+      const selected = button.dataset.themeOption === nextTheme;
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    if (el.themeButton) {
+      el.themeButton.title = `当前主题：${meta.label}`;
+      el.themeButton.setAttribute("aria-label", `切换界面主题，当前${meta.label}`);
+    }
+    startThemeAnimation(nextTheme);
+    if (persist && changed) persistState();
+  }
+
+  function closeThemePopover() {
+    if (!el.themePopover) return;
+    el.themePopover.hidden = true;
+    el.themeButton?.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleThemePopover() {
+    if (!el.themePopover) return;
+    const nextOpen = el.themePopover.hidden;
+    if (nextOpen && el.accountPopover) {
+      el.accountPopover.hidden = true;
+      el.accountButton?.setAttribute("aria-expanded", "false");
+    }
+    el.themePopover.hidden = !nextOpen;
+    el.themeButton?.setAttribute("aria-expanded", String(nextOpen));
+  }
+
   function persistState() {
     writeBusinessItem(
       STORAGE_KEYS.watchlist,
@@ -514,6 +769,7 @@
     writeBusinessItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
     broadcastSync("preferences");
     window.AxiomCloud?.queueSave("preferences");
+    renderOpeningCommand();
   }
 
   function hydrateStateFromStorage() {
@@ -593,6 +849,27 @@
 
   function baseAsset(symbol) {
     return symbol.replace(/USDT$/i, "") || symbol;
+  }
+
+  function coinIconMarkup(base, extraClass = "") {
+    const code = String(base || "?")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 12) || "?";
+    const cdnCode = code.toLowerCase();
+    return `
+      <span class="coin-icon ${escapeHtml(extraClass)}" title="${escapeHtml(code)}">
+        <span class="coin-icon-fallback">${escapeHtml(code.slice(0, 2))}</span>
+        <img
+          src="https://cdn.jsdelivr.net/npm/cryptocurrency-icons@0.18.1/32/color/${encodeURIComponent(cdnCode)}.png"
+          alt=""
+          loading="lazy"
+          draggable="false"
+          referrerpolicy="no-referrer"
+          onerror="this.remove()"
+        />
+      </span>
+    `;
   }
 
   function formatPrice(value) {
@@ -771,8 +1048,68 @@
     broadcastSync("signals");
   }
 
+  function latestOpeningCommands() {
+    const latest = state.openingSignals.latestCommands || {};
+    const migrated = { ...latest };
+    state.openingSignals.history.forEach((command) => {
+      if (command?.symbol && !migrated[command.symbol]) {
+        migrated[command.symbol] = command;
+      }
+    });
+    state.openingSignals.latestCommands = migrated;
+    return state.watchlist.map((symbol) => ({
+      symbol,
+      command: migrated[symbol] || null
+    }));
+  }
+
+  function selectedOpeningCommand() {
+    const selectedId = state.openingSignals.selectedCommandId;
+    const candidates = Object.values(
+      state.openingSignals.latestCommands || {}
+    ).filter((command) => state.watchlist.includes(command.symbol));
+    return (
+      candidates.find((command) => command.id === selectedId) ||
+      (state.watchlist.includes(state.openingSignals.current?.symbol)
+        ? state.openingSignals.current
+        : null) ||
+      candidates[0] ||
+      null
+    );
+  }
+
   function renderOpeningCommand() {
-    const command = state.openingSignals.current;
+    const commandOptions = latestOpeningCommands();
+    const commands = commandOptions
+      .map((item) => item.command)
+      .filter(Boolean);
+    const command = selectedOpeningCommand();
+    if (el.openingCommandSelector) {
+      const previousValue =
+        command?.id || state.openingSignals.selectedCommandId || "";
+      el.openingCommandSelector.innerHTML = commandOptions.length
+        ? commandOptions
+            .map(
+              ({ symbol, command: item }) => `
+                <option value="${escapeHtml(item?.id || "")}" ${item ? "" : "disabled"}>
+                  ${escapeHtml(symbol)} · ${item ? `${escapeHtml(item.directionText)} · ${escapeHtml(item.interval)}` : "等待信号"}
+                </option>
+              `
+            )
+            .join("")
+        : '<option value="">等待有效信号</option>';
+      el.openingCommandSelector.disabled = commands.length === 0;
+      if (
+        previousValue &&
+        commands.some((item) => item.id === previousValue)
+      ) {
+        el.openingCommandSelector.value = previousValue;
+      }
+      el.openingCommandSelector.classList.toggle(
+        "live",
+        Boolean(commands.length)
+      );
+    }
     const pushButton = el.openingPushToggle;
     if (pushButton) {
       const supported = "Notification" in window;
@@ -794,10 +1131,6 @@
     if (!command) {
       el.openingCommandEmpty?.classList.remove("hidden");
       el.openingCommandContent?.classList.add("hidden");
-      if (el.openingCommandStatus) {
-        el.openingCommandStatus.textContent = "等待有效信号";
-        el.openingCommandStatus.classList.remove("live");
-      }
       if (el.copyOpeningCommand) el.copyOpeningCommand.disabled = true;
       return;
     }
@@ -806,11 +1139,6 @@
     el.openingCommandContent?.classList.remove("hidden");
     if (el.openingCommandText) el.openingCommandText.textContent = command.text;
     if (el.copyOpeningCommand) el.copyOpeningCommand.disabled = false;
-    if (el.openingCommandStatus) {
-      el.openingCommandStatus.textContent =
-        `${command.symbol} · ${command.interval} · ${formatReviewDate(command.createdAt)}`;
-      el.openingCommandStatus.classList.add("live");
-    }
     if (el.commandQuantity) {
       el.commandQuantity.textContent = `${command.quantity.toFixed(5)} ${baseAsset(command.symbol)}`;
     }
@@ -872,6 +1200,8 @@
         );
         notification.onclick = () => {
           window.focus();
+          state.openingSignals.selectedCommandId = command.id;
+          renderOpeningCommand();
           el.openingCommandPanel?.scrollIntoView({
             behavior: "smooth",
             block: "center"
@@ -903,6 +1233,11 @@
     if (!command) return;
     state.openingSignals.directions[marketKey] = signal.direction;
     state.openingSignals.current = command;
+    state.openingSignals.selectedCommandId = command.id;
+    state.openingSignals.latestCommands = {
+      ...(state.openingSignals.latestCommands || {}),
+      [command.symbol]: command
+    };
     state.openingSignals.history.unshift(command);
     state.openingSignals.history = state.openingSignals.history
       .filter(
@@ -1006,7 +1341,23 @@
         storedSelected && state.watchlist.includes(storedSelected)
           ? storedSelected
           : state.watchlist[0];
-      state.settings = readStoredSettings();
+      const storedSettings = readStoredSettings();
+      const localThemeAt = Number(state.settings.themeUpdatedAt) || 0;
+      const storedThemeAt = Number(storedSettings.themeUpdatedAt) || 0;
+      if (
+        localThemeAt > storedThemeAt &&
+        state.settings.theme !== storedSettings.theme
+      ) {
+        // 云同步回执较慢时，保留用户刚刚选择的新主题并重新排队保存。
+        storedSettings.theme = state.settings.theme;
+        storedSettings.themeUpdatedAt = localThemeAt;
+        writeBusinessItem(
+          STORAGE_KEYS.settings,
+          JSON.stringify(storedSettings)
+        );
+        window.AxiomCloud?.queueSave("preferences");
+      }
+      state.settings = storedSettings;
       syncSettingsUI();
       renderWatchlist();
       renderMarketHeader();
@@ -1701,7 +2052,7 @@
             <div class="watch-item ${symbol === state.selected ? "active" : ""}" data-symbol="${symbol}">
               <button class="watch-main" type="button" data-select-symbol="${symbol}" aria-label="查看 ${symbol}">
                 <span class="watch-name">
-                  <strong><i>${escapeHtml(baseAsset(symbol).slice(0, 2))}</i>${escapeHtml(baseAsset(symbol))}</strong>
+                  <strong>${coinIconMarkup(baseAsset(symbol), "watch-coin")}${escapeHtml(baseAsset(symbol))}</strong>
                   <small>${navigator.onLine === false ? "等待联网" : "实时行情"}</small>
                 </span>
                 <span class="watch-price">
@@ -1737,7 +2088,7 @@
     const ticker = state.tickers.get(state.selected);
     const asset = baseAsset(state.selected);
     el.marketTitle.textContent = state.selected;
-    el.assetAvatar.textContent = asset.slice(0, 1);
+    el.assetAvatar.innerHTML = coinIconMarkup(asset, "asset-coin");
     el.marketSubtitle.textContent = ticker
       ? `${ticker.provider} · USDT 本位永续`
       : navigator.onLine === false
@@ -3045,8 +3396,16 @@
       if (el[id]) el[id].checked = checked;
     });
     const enabledCount = Object.values(checkboxes).filter(Boolean).length;
+    document.querySelectorAll("[data-chart-indicator-toggle]").forEach((button) => {
+      const key = button.dataset.chartIndicatorToggle;
+      button.classList.toggle("active", Boolean(config[key]?.enabled));
+      button.setAttribute(
+        "aria-pressed",
+        String(Boolean(config[key]?.enabled))
+      );
+    });
     if (el.indicatorManagerButton) {
-      el.indicatorManagerButton.textContent = `指标 ${enabledCount}`;
+      el.indicatorManagerButton.textContent = `参数 ${enabledCount}/7`;
       el.indicatorManagerButton.title = `当前开启 ${enabledCount} 类图表指标`;
     }
     const values = {
@@ -3072,11 +3431,6 @@
     Object.entries(values).forEach(([id, value]) => {
       if (el[id]) el[id].value = String(value);
     });
-    el.indicatorToggle?.classList.toggle("active", config.ema.enabled);
-    el.indicatorToggle?.setAttribute(
-      "aria-pressed",
-      String(config.ema.enabled)
-    );
     state.showIndicators = config.ema.enabled;
     if (el.legendEma) {
       el.legendEma.textContent = `EMA ${config.ema.periods.join(" · ")}`;
@@ -3678,14 +4032,21 @@
 
   function resizeCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
     const width = Math.max(1, Math.round(rect.width * dpr));
     const height = Math.max(1, Math.round(rect.height * dpr));
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
-    return { rect, dpr, width, height };
+    return {
+      rect,
+      dpr,
+      width,
+      height,
+      scaleX: width / Math.max(1, rect.width),
+      scaleY: height / Math.max(1, rect.height)
+    };
   }
 
   function drawChartDrawing(context, drawing, geometry, selected = false) {
@@ -3859,10 +4220,10 @@
 
   function drawChart() {
     const canvas = el.priceChart;
-    const { rect, dpr } = resizeCanvas(canvas);
+    const { rect, scaleX, scaleY } = resizeCanvas(canvas);
     const context = canvas.getContext("2d");
     if (!context || !state.candles.length) return;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     const width = rect.width;
     const height = rect.height;
     context.clearRect(0, 0, width, height);
@@ -4820,7 +5181,7 @@
             data-instrument="${escapeHtml(item.symbol)}"
             ${added ? 'aria-label="该合约已在自选"' : ""}
           >
-            <span class="instrument-icon">${escapeHtml(item.base.slice(0, 3))}</span>
+            <span class="instrument-icon">${coinIconMarkup(item.base, "instrument-coin")}</span>
             <span class="instrument-name">
               <strong>${escapeHtml(item.symbol)}</strong>
               <small>USDT 本位永续${added ? " · 已在自选" : ""}</small>
@@ -4868,7 +5229,9 @@
       capital: clampNumber(el.capitalInput.value, 10, 10000000, 30),
       stopRoi: clampNumber(el.stopRoiInput.value, 1, 1000, 200),
       takeRoi: clampNumber(el.takeRoiInput.value, 1, 2000, 300),
-      syncLiveEquity: el.syncLiveEquity.checked
+      syncLiveEquity: el.syncLiveEquity.checked,
+      theme: state.settings.theme || "deep-sea",
+      themeUpdatedAt: Number(state.settings.themeUpdatedAt) || 0
     };
     persistState();
     updateRiskPanel();
@@ -4898,6 +5261,7 @@
       "hidden",
       state.settings.stopMode === "dynamic"
     );
+    applyTheme(state.settings.theme);
   }
 
   function applyProtectionPreset() {
@@ -5110,7 +5474,7 @@
           <tr data-scan-symbol="${escapeHtml(symbol)}">
             <td>
               <span class="scan-symbol">
-                <i>${escapeHtml(baseAsset(symbol).slice(0, 2))}</i>
+                ${coinIconMarkup(baseAsset(symbol), "scan-coin")}
                 ${escapeHtml(symbol)}
               </span>
             </td>
@@ -5582,10 +5946,10 @@
     const key = options.key || null;
     const view = getEquityView(points, key);
     const visible = points.slice(view.start, view.end);
-    const { rect, dpr } = resizeCanvas(canvas);
+    const { rect, scaleX, scaleY } = resizeCanvas(canvas);
     const context = canvas.getContext("2d");
     if (!context) return;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     const width = rect.width;
     const height = rect.height;
     context.clearRect(0, 0, width, height);
@@ -6235,7 +6599,7 @@
               aria-label="查看 ${escapeHtml(session.symbol)} ${escapeHtml(session.interval)} 线路"
             >
               <span class="live-session-symbol">
-                <i>${escapeHtml(baseAsset(session.symbol).slice(0, 2))}</i>
+                ${coinIconMarkup(baseAsset(session.symbol), "live-coin")}
                 <span>
                   <strong>${escapeHtml(session.symbol)}</strong>
                   <small>${escapeHtml(session.interval)} · ${liveStrategyName(session.params)}</small>
@@ -7176,10 +7540,10 @@
 
   function drawLearningProbabilityChart(points, threshold) {
     const canvas = el.learningProbabilityChart;
-    const { rect, dpr } = resizeCanvas(canvas);
+    const { rect, scaleX, scaleY } = resizeCanvas(canvas);
     const context = canvas.getContext("2d");
     if (!context) return;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     context.clearRect(0, 0, rect.width, rect.height);
     if (points.length < 2) {
       el.learningEmpty.classList.remove("hidden");
@@ -8401,6 +8765,26 @@
     updateClock();
     window.setInterval(updateClock, 1000);
 
+    el.themeButton?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleThemePopover();
+    });
+    el.accountButton?.addEventListener("click", closeThemePopover);
+    document.querySelectorAll("[data-theme-option]").forEach((button) => {
+      button.addEventListener("click", () => {
+        applyTheme(button.dataset.themeOption, { persist: true });
+      });
+    });
+    document.addEventListener("click", (event) => {
+      if (
+        !el.themePopover?.hidden &&
+        !el.themePopover.contains(event.target) &&
+        !el.themeButton?.contains(event.target)
+      ) {
+        closeThemePopover();
+      }
+    });
+
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => setAppView(button.dataset.view));
     });
@@ -8607,6 +8991,12 @@
       }
     });
     window.addEventListener("resize", () => {
+      if (activeTheme) {
+        window.clearTimeout(themeResizeTimer);
+        themeResizeTimer = window.setTimeout(() => {
+          startThemeAnimation(activeTheme, { resized: true });
+        }, 120);
+      }
       if (state.view === "research" && state.research.result) {
         drawModuleEquityChart(
           el.researchEquityChart,
@@ -8775,13 +9165,17 @@
         cancelChartTextDrawing();
       }
     });
-    el.indicatorToggle.addEventListener("click", () => {
-      const config = getChartWorkspace().config;
-      config.ema.enabled = !config.ema.enabled;
-      persistChartWorkspace();
-      renderIndicatorSettings();
-      drawChart();
-      updateChartLevels();
+    document.querySelectorAll("[data-chart-indicator-toggle]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const key = button.dataset.chartIndicatorToggle;
+        const config = getChartWorkspace().config;
+        if (!config[key]) return;
+        config[key].enabled = !config[key].enabled;
+        persistChartWorkspace();
+        renderIndicatorSettings();
+        drawChart();
+        updateChartLevels();
+      });
     });
 
     document.querySelectorAll("[data-interval]").forEach((button) => {
@@ -8823,8 +9217,14 @@
       showToast("已按最新K线重新评估策略");
     });
     el.openingPushToggle?.addEventListener("click", toggleOpeningPush);
+    el.openingCommandSelector?.addEventListener("change", () => {
+      state.openingSignals.selectedCommandId =
+        el.openingCommandSelector.value || null;
+      persistOpeningSignals();
+      renderOpeningCommand();
+    });
     el.copyOpeningCommand?.addEventListener("click", async () => {
-      const command = state.openingSignals.current;
+      const command = selectedOpeningCommand();
       if (!command) return;
       try {
         await navigator.clipboard.writeText(command.text);
@@ -8935,6 +9335,9 @@
     el.protectionPreset.addEventListener("click", applyProtectionPreset);
 
     document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeThemePopover();
+      }
       if (
         event.key === "/" &&
         !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName) &&
@@ -8950,6 +9353,7 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
+        if (!themeAnimationFrame) startThemeAnimation(activeTheme);
         syncAllVisibleData();
       }
     });
@@ -9013,6 +9417,7 @@
     if (!state.watchlist.includes(state.selected)) {
       state.selected = state.watchlist[0];
     }
+    applyTheme(state.settings.theme);
     if (navigator.onLine === false) {
       setSourceStatus("网络未连接 · 等待实时行情", "error");
     } else {

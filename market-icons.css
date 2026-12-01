@@ -1,0 +1,62 @@
+.coin-icon {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.12), transparent 42%),
+    rgba(105, 126, 139, 0.18);
+}
+
+.coin-icon img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.coin-icon-fallback {
+  color: #c8d8e2;
+  font-family: var(--font-data);
+  font-size: 7px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.watch-coin {
+  width: 18px;
+  height: 18px;
+}
+
+.asset-coin {
+  width: 30px;
+  height: 30px;
+}
+
+.instrument-coin {
+  width: 24px;
+  height: 24px;
+}
+
+.scan-coin,
+.live-coin {
+  width: 21px;
+  height: 21px;
+}
+
+.asset-avatar {
+  overflow: hidden;
+}
+
+@media (max-width: 960px) {
+  .asset-coin {
+    width: 27px;
+    height: 27px;
+  }
+}

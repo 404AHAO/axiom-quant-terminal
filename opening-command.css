@@ -50,6 +50,46 @@
   background: rgba(93, 145, 76, 0.1);
 }
 
+.opening-command-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.opening-command-picker > svg {
+  position: absolute;
+  right: 9px;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+select.opening-command-status {
+  min-width: 190px;
+  max-width: 280px;
+  height: 31px;
+  display: block;
+  padding: 0 30px 0 10px;
+  appearance: none;
+  outline: 0;
+  cursor: pointer;
+}
+
+select.opening-command-status:disabled {
+  cursor: default;
+  opacity: 0.62;
+}
+
+select.opening-command-status option {
+  color: var(--paper);
+  background: #0d1814;
+}
+
 .opening-push-toggle.active {
   color: #b9edab;
   border-color: rgba(169, 229, 154, 0.2);
@@ -335,6 +375,15 @@
   .opening-command-status {
     flex-basis: 100%;
     justify-content: center;
+  }
+
+  select.opening-command-status {
+    width: 100%;
+    max-width: none;
+  }
+
+  .opening-command-picker {
+    width: 100%;
   }
 
   .opening-command-template {
