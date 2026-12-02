@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2732" height="2732" viewBox="0 0 2732 2732">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#1b2430" />
+      <stop offset="0.55" stop-color="#11161c" />
+      <stop offset="1" stop-color="#0b0e11" />
+    </radialGradient>
+    <radialGradient id="mark" cx="65%" cy="20%" r="90%">
+      <stop offset="0" stop-color="#263a56" />
+      <stop offset="1" stop-color="#11171f" />
+    </radialGradient>
+  </defs>
+  <rect width="2732" height="2732" fill="url(#bg)" />
+  <circle cx="1366" cy="1230" r="430" fill="#7fb0ff" opacity="0.045" />
+  <rect x="886" y="750" width="960" height="960" rx="220" fill="url(#mark)" stroke="#2a3646" stroke-width="4" />
+  <g transform="translate(1060 950) scale(16.4)" fill="none" stroke="#f0eee8" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 25.5 15.4 6l5.1 10.2L25.4 7l5 18.5M9.2 20h17.6" />
+  </g>
+  <circle cx="1312" cy="1048" r="34" fill="#7fb0ff" />
+  <text x="1366" y="1930" fill="#f0eee8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="150" font-weight="700" letter-spacing="36" text-anchor="middle">AXIOM</text>
+  <text x="1366" y="2038" fill="#8d99a8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif" font-size="54" letter-spacing="14" text-anchor="middle">量化策略终端</text>
+</svg>

@@ -1,0 +1,11 @@
+{
+  "appId": "cn.ahao.axiom.quant",
+  "appName": "Axiom 量化终端",
+  "webDir": "www",
+  "ios": {
+    "backgroundColor": "#111416",
+    "contentInset": "never",
+    "preferredContentMode": "mobile",
+    "scrollEnabled": true
+  }
+}

@@ -1,0 +1,98 @@
+name: 构建 iOS IPA
+
+on:
+  push:
+    branches:
+      - codex/ios-ipa
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 生成未签名 IPA
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 生成嵌入式网页资源
+        run: npm run build:ios:web
+
+      - name: 创建并同步 iOS 工程
+        run: |
+          npx cap add ios
+          APP_ASSETS="ios/App/App/Assets.xcassets"
+          cp ios-resources/AppIcon-1024.png "$APP_ASSETS/AppIcon.appiconset/AppIcon-512@2x.png"
+          for splash in \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732-1.png" \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732-2.png" \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732.png"; do
+            cp ios-resources/splash-2732x2732.png "$splash"
+          done
+          npx cap sync ios --deployment
+
+      - name: 构建未签名 App
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: 封装 IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist"
+
+          mkdir -p artifact/Payload
+          cp -R "$APP_PATH" artifact/Payload/
+          cd artifact
+          zip -qry ../AxiomQuantTerminal-unsigned.ipa Payload
+          cd ..
+          unzip -l AxiomQuantTerminal-unsigned.ipa | head -20
+          shasum -a 256 AxiomQuantTerminal-unsigned.ipa
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: AxiomQuantTerminal-unsigned
+          path: AxiomQuantTerminal-unsigned.ipa
+          if-no-files-found: error
+
+      - name: 发布公开下载地址
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          tag="ios-unsigned-${RUN_NUMBER}-${RUN_ATTEMPT}"
+          gh release create "$tag" AxiomQuantTerminal-unsigned.ipa \
+            --title "Axiom 量化终端 iOS IPA #${RUN_NUMBER}" \
+            --notes "未签名 iOS 安装包。请使用 Sideloadly、AltStore 或自有 Apple 开发者证书完成签名后安装。" \
+            --latest=false
