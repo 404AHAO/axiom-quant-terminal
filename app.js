@@ -942,6 +942,40 @@
     }, 3200);
   }
 
+  function formatOpeningCommandTime(timestamp = Date.now()) {
+    const parts = new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23"
+    })
+      .formatToParts(new Date(timestamp))
+      .reduce((result, part) => {
+        if (part.type !== "literal") result[part.type] = part.value;
+        return result;
+      }, {});
+    return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+  }
+
+  function buildOpeningCommandText(command, timestamp = Date.now()) {
+    return [
+      "┌──────── 开仓指令 ────────",
+      `│ 币种： ${baseAsset(command.symbol)}`,
+      `│ 时间： ${formatOpeningCommandTime(timestamp)}`,
+      `│ 模式： ${command.mode}`,
+      `│ 杠杆： ${command.leverage}X（${command.marginMode}）`,
+      `│ 操作方向： ${command.directionText}`,
+      `│ 建仓量： ${formatCompact(command.capital)}u（占权益 ${command.marginUsagePct.toFixed(1)}%）`,
+      `│ 建仓点位： ${formatPrice(command.entry)}`,
+      `│ 止赢位： ${formatPrice(command.take)}`,
+      `│ 止损位： ${formatPrice(command.stop)}`,
+      "└──────────────────────────"
+    ].join("\n");
+  }
+
   function buildOpeningCommand(signal) {
     const direction = signal.direction;
     if (direction !== "long" && direction !== "short") return null;
@@ -1024,18 +1058,7 @@
       signalTime,
       createdAt: Date.now()
     };
-    command.text = [
-      "┌──────── 开仓指令 ────────",
-      `│ 币种： ${baseAsset(command.symbol)}`,
-      `│ 模式： ${command.mode}`,
-      `│ 杠杆： ${command.leverage}X（${command.marginMode}）`,
-      `│ 操作方向： ${command.directionText}`,
-      `│ 建仓量： ${formatCompact(command.capital)}u（占权益 ${command.marginUsagePct.toFixed(1)}%）`,
-      `│ 建仓点位： ${formatPrice(command.entry)}`,
-      `│ 止赢位： ${formatPrice(command.take)}`,
-      `│ 止损位： ${formatPrice(command.stop)}`,
-      "└──────────────────────────"
-    ].join("\n");
+    command.text = buildOpeningCommandText(command, command.createdAt);
     return command;
   }
 
@@ -1137,7 +1160,9 @@
 
     el.openingCommandEmpty?.classList.add("hidden");
     el.openingCommandContent?.classList.remove("hidden");
-    if (el.openingCommandText) el.openingCommandText.textContent = command.text;
+    if (el.openingCommandText) {
+      el.openingCommandText.textContent = buildOpeningCommandText(command);
+    }
     if (el.copyOpeningCommand) el.copyOpeningCommand.disabled = false;
     if (el.commandQuantity) {
       el.commandQuantity.textContent = `${command.quantity.toFixed(5)} ${baseAsset(command.symbol)}`;
@@ -1166,6 +1191,18 @@
       el.commandProfit.textContent =
         `${formatCompact(command.takeProfitAmount)}U · 账户 +${command.accountProfitPct.toFixed(1)}%`;
     }
+  }
+
+  function updateOpeningCommandClock() {
+    const command = selectedOpeningCommand();
+    if (
+      !command ||
+      !el.openingCommandText ||
+      el.openingCommandContent?.classList.contains("hidden")
+    ) {
+      return;
+    }
+    el.openingCommandText.textContent = buildOpeningCommandText(command);
   }
 
   function showOpeningAlert(command) {
@@ -1984,6 +2021,7 @@
       second: "2-digit",
       hour12: false
     }).format(new Date());
+    updateOpeningCommandClock();
     updateMobileSyncStatus();
   }
 
@@ -9227,7 +9265,7 @@
       const command = selectedOpeningCommand();
       if (!command) return;
       try {
-        await navigator.clipboard.writeText(command.text);
+        await navigator.clipboard.writeText(buildOpeningCommandText(command));
         showToast("开仓指令已复制");
       } catch {
         showToast("复制失败，请手动选择指令文本", "error");
