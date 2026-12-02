@@ -46,6 +46,7 @@ jobs:
             "$APP_ASSETS/Splash.imageset/splash-2732x2732.png"; do
             cp ios-resources/splash-2732x2732.png "$splash"
           done
+          node scripts/configure-ios-project.js
           npx cap sync ios --deployment
 
       - name: 构建未签名 App
@@ -69,6 +70,9 @@ jobs:
           test -d "$APP_PATH"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist"
+          lipo -info "$APP_PATH/App"
 
           mkdir -p artifact/Payload
           cp -R "$APP_PATH" artifact/Payload/

@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "build:ios:web": "node scripts/build-ios-web.js"
+    "build:ios:web": "node scripts/build-ios-web.js",
+    "configure:ios": "node scripts/configure-ios-project.js"
   },
   "dependencies": {
     "@capacitor/core": "6.2.4",

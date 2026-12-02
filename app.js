@@ -125,9 +125,12 @@
     "K线实体",
     "短周期动量"
   ];
-  const hasLocalApi = ["localhost", "127.0.0.1", "::1"].includes(
-    window.location.hostname
-  );
+  const isPackagedIosApp =
+    window.__AXIOM_IOS_NATIVE__ === true ||
+    ["capacitor:", "ionic:"].includes(window.location.protocol);
+  const hasLocalApi =
+    !isPackagedIosApp &&
+    ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
   const state = {
     watchlist: readStoredWatchlist(),
     selected: readBusinessItem(STORAGE_KEYS.selected) || "BTCUSDT",

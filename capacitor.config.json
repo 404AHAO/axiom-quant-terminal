@@ -7,5 +7,10 @@
     "contentInset": "never",
     "preferredContentMode": "mobile",
     "scrollEnabled": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
   }
 }

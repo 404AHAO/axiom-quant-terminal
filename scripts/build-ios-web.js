@@ -52,4 +52,10 @@ for (const directory of staticDirectories) {
   fs.cpSync(source, path.join(outputRoot, directory), { recursive: true });
 }
 
+// 在 JavaScript 执行前标记原生容器，避免把 capacitor://localhost 误判为本地 Node 服务。
+const indexPath = path.join(outputRoot, "index.html");
+const indexHtml = fs.readFileSync(indexPath, "utf8");
+const nativeMarker = '<script>window.__AXIOM_IOS_NATIVE__ = true;</script>';
+fs.writeFileSync(indexPath, indexHtml.replace("<head>", `<head>\n    ${nativeMarker}`));
+
 console.log(`iOS 网页资源已生成：${outputRoot}`);
