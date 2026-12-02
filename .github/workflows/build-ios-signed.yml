@@ -1,0 +1,193 @@
+name: 构建 Apple 真机签名 IPA
+
+on:
+  push:
+    branches:
+      - codex/ios-signed-build
+  workflow_dispatch:
+    inputs:
+      export_method:
+        description: 签名方式
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+          - ad-hoc
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-signed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 生成真机签名 IPA
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 检查签名材料
+        env:
+          IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          test -n "$IOS_BUILD_CERTIFICATE_BASE64" || { echo "::error::缺少 IOS_BUILD_CERTIFICATE_BASE64"; exit 1; }
+          test -n "$IOS_P12_PASSWORD" || { echo "::error::缺少 IOS_P12_PASSWORD"; exit 1; }
+          test -n "$IOS_PROVISIONING_PROFILE_BASE64" || { echo "::error::缺少 IOS_PROVISIONING_PROFILE_BASE64"; exit 1; }
+          test -n "$IOS_TEAM_ID" || { echo "::error::缺少 IOS_TEAM_ID"; exit 1; }
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 生成 iOS 工程
+        run: |
+          npm run build:ios:web
+          npx cap add ios
+          APP_ASSETS="ios/App/App/Assets.xcassets"
+          cp ios-resources/AppIcon-1024.png "$APP_ASSETS/AppIcon.appiconset/AppIcon-512@2x.png"
+          for splash in \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732-1.png" \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732-2.png" \
+            "$APP_ASSETS/Splash.imageset/splash-2732x2732.png"; do
+            cp ios-resources/splash-2732x2732.png "$splash"
+          done
+          node scripts/configure-ios-project.js
+          npx cap sync ios --deployment
+
+      - name: 导入 Apple 签名证书与描述文件
+        env:
+          IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          CERTIFICATE_PATH="$RUNNER_TEMP/build-certificate.p12"
+          PROFILE_PATH="$RUNNER_TEMP/build-profile.mobileprovision"
+
+          printf '%s' "$IOS_BUILD_CERTIFICATE_BASE64" | base64 -D > "$CERTIFICATE_PATH"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" \
+            -P "$IOS_P12_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH" >/dev/null
+          EXISTING_KEYCHAINS="$(security list-keychains -d user | tr -d '"')"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
+
+          PROFILE_UUID="$(security cms -D -i "$PROFILE_PATH" | /usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin)"
+          PROFILE_APP_ID="$(security cms -D -i "$PROFILE_PATH" | /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /dev/stdin)"
+          test "$PROFILE_APP_ID" = "$IOS_TEAM_ID.cn.ahao.axiom.quant" || {
+            echo "::error::描述文件 Bundle ID 或 Team ID 不匹配，应为 $IOS_TEAM_ID.cn.ahao.axiom.quant"
+            exit 1
+          }
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+
+      - name: 归档并导出签名 IPA
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_EXPORT_METHOD: ${{ inputs.export_method || 'development' }}
+        run: |
+          set -euo pipefail
+          if [ "$IOS_EXPORT_METHOD" = "ad-hoc" ]; then
+            SIGNING_IDENTITY="Apple Distribution"
+          else
+            SIGNING_IDENTITY="Apple Development"
+          fi
+
+          xcodebuild archive \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            ONLY_ACTIVE_ARCH=NO
+
+          EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :method string $IOS_EXPORT_METHOD" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :signingStyle string manual" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $IOS_TEAM_ID" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :signingCertificate string $SIGNING_IDENTITY" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :stripSwiftSymbols bool true" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles dict" "$EXPORT_OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:cn.ahao.axiom.quant string $PROFILE_UUID" "$EXPORT_OPTIONS"
+
+          mkdir -p signed
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportPath signed \
+            -exportOptionsPlist "$EXPORT_OPTIONS"
+
+          SIGNED_IPA="$(find signed -maxdepth 1 -name '*.ipa' -print -quit)"
+          test -n "$SIGNED_IPA"
+          cp "$SIGNED_IPA" AxiomQuantTerminal-signed.ipa
+          unzip -q AxiomQuantTerminal-signed.ipa -d "$RUNNER_TEMP/signed-ipa"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/signed-ipa/Payload/App.app"
+          codesign -d --verbose=4 "$RUNNER_TEMP/signed-ipa/Payload/App.app"
+          shasum -a 256 AxiomQuantTerminal-signed.ipa
+
+      - name: 上传签名产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: AxiomQuantTerminal-signed
+          path: AxiomQuantTerminal-signed.ipa
+          if-no-files-found: error
+
+      - name: 发布签名 IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          IOS_EXPORT_METHOD: ${{ inputs.export_method || 'development' }}
+        run: |
+          tag="ios-signed-${RUN_NUMBER}-${RUN_ATTEMPT}"
+          gh release create "$tag" AxiomQuantTerminal-signed.ipa \
+            --title "Axiom 量化终端 Apple 真机签名 IPA #${RUN_NUMBER}" \
+            --notes "使用 $IOS_EXPORT_METHOD 方式签名的 iOS 安装包，仅适用于描述文件包含授权的设备。" \
+            --latest=false
+
+      - name: 清理临时钥匙串与证书
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP/build-certificate.p12" "$RUNNER_TEMP/build-profile.mobileprovision"

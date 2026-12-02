@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - codex/ios-ipa
+    paths-ignore:
+      - .github/workflows/build-ios-signed.yml
+      - docs/**
+      - README.md
   workflow_dispatch:
 
 permissions:
